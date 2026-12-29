@@ -588,7 +588,9 @@ fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target, mode: Mode) -> 
                 .element()
                 .filter(|_| leaf.markup.has_tag())
                 .and_then(|element| element.attribute("id"));
-            let carried = leaf.markup.is_labelled()
+            // A repeater's row renders into its repeater's markup, and writes its id (#857).
+            let carried = std::ptr::eq(leaf.markup, leaf.parent)
+                || leaf.markup.is_labelled()
                 || leaf.component.has_markup_id()
                 || matches!(leaf.component.form_part(), Some(FormPart::Form(_) | FormPart::Field(_)));
             match own {

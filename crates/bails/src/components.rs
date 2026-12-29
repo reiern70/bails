@@ -838,7 +838,8 @@ impl<S, C: Children<S>> Component<S> for PageLink<S, C> {
 /// come and go. Keys must therefore show as path segments: numbers, or ids of letters, digits, `_` and `-`.
 ///
 /// The list itself writes no element, only its rows: to update a list by Ajax (#10), update a [`Container`] around it.
-/// Each row's element writes its markup id, `bails-rows:42`, so an update keeps what the user typed with its row (#857).
+/// Each row's element writes its markup id, `bails-rows:42`, so an update keeps what the user typed with its row (#857),
+/// and [`focus_path`](EventContext::focus_path) finds the row, whose element needs a `tabindex` for it (#1856).
 pub struct ListView<S, K, R> {
     keys: Box<dyn Model<S, Value = Vec<K>>>,
     row: R,

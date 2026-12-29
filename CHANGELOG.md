@@ -130,6 +130,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   hides, is still `403`. To do: a test that expects the `403` of a hidden component looks at the page instead.
 - `Label::optional` shows a value that may be missing (#1853): `Label::optional(|s: &Setting| s.updated.clone())`,
   nothing for `None`.
+- `EventContext::focus_path` finds a row of a `ListView` by its path, as `board:rows:7` (#1856); its element needs a
+  `tabindex` to take the focus.
 
 ## 0.2.0 (2026-12-26)
 
