@@ -134,6 +134,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   for an attribute the control has.
 - `App::sweep_connections_after` tells the connection listeners of the pages that broke off as if that much time had
   passed (#1883), so a test of an application built elsewhere need not wait for its `push_grace`.
+- `bails-test`: what `fire_with` sends of a field, as its `on_update` takes it, stays in the tester's page (#1891), as
+  in a browser: the form filled next sends it, where a test had to fill it in twice.
 
 ## 0.2.0 (2026-12-26)
 

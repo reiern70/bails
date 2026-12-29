@@ -653,6 +653,11 @@ impl Tester {
     /// [`fire`](Self::fire) does: what a widget's script sends, such as a data table's row action with its `action`
     /// and `key` (#62). The handler reads them in [`Event::form`](bails::Event::form).
     ///
+    /// The form controls of the component hold what is sent of them from then on (#1891), as in a browser, where the user
+    /// filled them in before it sent the event: a [`form`](Self::form) filled next has it, unless the answer updates the
+    /// component. The `change` or `input` of a check box without its field leaves it unchecked, as a browser sends none
+    /// then.
+    ///
     /// # Panics
     ///
     /// As [`fire`](Self::fire).
@@ -692,6 +697,12 @@ impl Tester {
                 },
             },
         };
+        if link.is_none()
+            && let Some(page) = &mut self.current
+        {
+            let whole = ["change", "input"].contains(&event);
+            markup::fill(&mut page.body, (PATH_ATTRIBUTE, path), fields, whole);
+        }
         async move {
             match link {
                 Some(link) => {
