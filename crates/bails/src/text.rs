@@ -204,6 +204,9 @@ pub struct Texts {
     hidden: Mutex<BTreeSet<(String, String)>>,
 }
 
+/// The arguments every message of a validation has (#9), which a language may leave out.
+const ALWAYS_GIVEN: [&str; 2] = ["label", "input"];
+
 /// How many missing texts are logged, so that keys made at run time fill neither the log nor the memory.
 const MISSING_LOGGED: usize = 1000;
 
@@ -361,7 +364,8 @@ impl Texts {
     /// its `<bails:head>`s are the template's component's.
     ///
     /// Each text takes the same arguments in every language (#1871): `{ $owner }` in one alone is an error, as is an
-    /// argument of a text a template uses, which gives none. A language that has no use for one names it
+    /// argument of a text a template uses, which gives none. Only `label` and `input`, which every message of a
+    /// validation is given, may be in some languages alone. Another language that has no use for one names it
     /// in a selector whose only variant is the default one.
     pub fn check(&self) -> Result<()> {
         self.problems().into_result("")
@@ -428,7 +432,12 @@ impl Texts {
                 Some((&bundles.language, bundle.args(key)))
             })
             .collect();
-        let all: BTreeSet<&str> = taken.iter().flat_map(|(_, args)| args).copied().collect();
+        let all: BTreeSet<&str> = taken
+            .iter()
+            .flat_map(|(_, args)| args)
+            .copied()
+            .filter(|arg| !ALWAYS_GIVEN.contains(arg))
+            .collect();
         let uneven: Vec<String> = all
             .into_iter()
             .filter_map(|arg| {
@@ -3071,6 +3080,11 @@ title = La dirección de { -brand }
         );
         assert_eq!(
             uneven("title = { $a }", "title =\n    { $a ->\n       *[other] x\n    }"),
+            [""; 0]
+        );
+        // Every message of a validation is given its field's label and input.
+        assert_eq!(
+            uneven("taken = { $label } is taken: { $input }", "taken = Ya existe"),
             [""; 0]
         );
         // One that a language lacks is told once, as lacking.

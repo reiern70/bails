@@ -38,8 +38,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   - `SharedTexts`, in every request's extensions and from `App::shared_texts`, has a handler read the texts again.
 - `Texts::check` compares the arguments a text takes in each language, and finds those of a text a template uses, which
   gives none (#1871): `title = Rooms of { $owner }` passed it, and `App::reload_texts`, and the page answered 500. To
-  do, where a language has no use for an argument the others take: name it in a selector whose only variant is the
-  default one.
+  do, where a language has no use for an argument the others take, other than the `label` and `input` of a validation's
+  message: name it in a selector whose only variant is the default one.
 
 ## 0.2.0 (2026-12-26)
 
