@@ -266,6 +266,9 @@ dependencies = [
 [[package]]
 name = "bails-template"
 version = "0.2.0"
+dependencies = [
+ "sha2",
+]
 
 [[package]]
 name = "bails-test"
