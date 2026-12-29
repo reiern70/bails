@@ -1,4 +1,5 @@
-//! Letters, whose list leaves their bodies and their seals out (#1829), on every database: `tests/records.rs` runs the
+//! Letters, whose list leaves their bodies and their seals out (#1829), and which are saved and deleted with the names
+//! they are to, rows of another table (#1830), on every database: `tests/records.rs` runs the
 //! suite on SQLite, and `tests/containers.rs` on PostgreSQL, MySQL and MariaDB.
 
 use std::sync::Arc;
@@ -6,11 +7,12 @@ use std::sync::Arc;
 use bails::data::{CrudProvider, DataProvider, Filters, Identifiable, Query, Saved, Sort};
 use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
 use bails_sqlx::records::{RecordsSql, ShownAs, Table, TableRecord, Values};
+use http::StatusCode;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{Database, Encode, FromRow, Type};
 
-use crate::suite::{Op, Ops, keyed, op, run, tester};
+use crate::suite::{Op, Ops, Run, keyed, op, run, tester};
 
 /// The table of the letters, of the key `{key}`, whose seal is of the type `{bytes}`, on a database that quotes a name
 /// with `{quote}`.
@@ -20,6 +22,56 @@ pub fn letter(key: &str, bytes: &str, quote: char) -> String {
          subject VARCHAR(200) NOT NULL, body VARCHAR(200) NOT NULL, seal {bytes})"
     )
 }
+
+/// The table of the names the letters are to.
+pub const LETTER_TO: &str = "CREATE TABLE letter_to (letter BIGINT NOT NULL, name VARCHAR(40) NOT NULL, \
+                             PRIMARY KEY (letter, name), FOREIGN KEY (letter) REFERENCES letter (id))";
+
+/// The rows of [`LETTER_TO`].
+#[allow(dead_code, reason = "each test file has the databases it runs on")]
+pub const RECIPIENTS: &str = "SELECT letter, name FROM letter_to ORDER BY letter, name";
+
+/// `$letters`, kept to those to Ana, saved and deleted with the names they are to, which the statements `$insert` and
+/// `$delete` write in the way of the database; a letter to `nobody` is `Forbidden`.
+macro_rules! with_recipients {
+    ($letters:expr, $insert:literal, $delete:literal) => {
+        $letters
+            .scope_where(|_| {
+                Ok(Some(Condition::new(
+                    "id IN (SELECT letter FROM letter_to WHERE name = 'ana')",
+                )))
+            })
+            .after_save(|connection, id, letter: &letters::Letter, _cx| {
+                Box::pin(async move {
+                    sqlx::query($delete)
+                        .bind(id)
+                        .execute(&mut *connection)
+                        .await
+                        .or_failed()?;
+                    for name in &letter.to {
+                        if name == "nobody" {
+                            return Err(bails::Error::forbidden("a letter to nobody"));
+                        }
+                        sqlx::query($insert)
+                            .bind(id)
+                            .bind(name)
+                            .execute(&mut *connection)
+                            .await
+                            .or_failed()?;
+                    }
+                    Ok(())
+                })
+            })
+            .before_delete(|connection, id, _cx| {
+                Box::pin(async move {
+                    sqlx::query($delete).bind(id).execute(connection).await.or_failed()?;
+                    Ok(())
+                })
+            })
+    };
+}
+
+pub(crate) use with_recipients;
 
 /// The letters as the suite reads them.
 pub fn table() -> Table {
@@ -44,6 +96,10 @@ pub struct Letter {
     pub seal: Option<Vec<u8>>,
     #[sqlx(default)]
     pub seal_size: Option<i64>,
+    /// The names it is to, written with it and not read.
+    #[sqlx(skip)]
+    #[serde(skip)]
+    pub to: Vec<String>,
 }
 
 impl Identifiable for Letter {
@@ -101,18 +157,24 @@ impl<T: CrudProvider<Row = Letter, Filter = Filters>> Ops for Letters<T> {
             Ok(match op.op.as_str() {
                 "rows" => rows(&self.0, op, cx).await?,
                 "row" => json!(self.0.row(&op.key, cx).await?),
-                "insert" => {
+                "insert" | "update" => {
                     let (subject, body) = op.text.split_once(' ').unwrap_or_default();
                     let letter = Letter {
+                        id: op.key,
                         subject: subject.to_owned(),
                         body: Some(body.to_owned()),
+                        to: op.term.split(',').map(str::to_owned).collect(),
                         ..Letter::default()
                     };
-                    match self.0.save(&letter, None, cx).await? {
+                    let version = (op.op == "update").then_some(op.version);
+                    match self.0.save(&letter, version, cx).await? {
                         Saved::Inserted(id) => json!(id),
+                        // Whether the database tells the constraint is its own.
+                        Saved::Refused(_) => json!("Refused"),
                         other => json!(format!("{other:?}")),
                     }
                 }
+                "delete" => json!(format!("{:?}", self.0.delete(&op.key, op.version, cx).await?)),
                 other => return Err(Error::new(ErrorKind::BadRequest, format!("no operation `{other}`"))),
             })
         })
@@ -155,4 +217,43 @@ pub async fn check(letters: Arc<dyn Ops>, placed: Arc<dyn Ops>, seal: impl Async
             })
         );
     }
+}
+
+/// Checks `letters`, of an empty table, [with the names](with_recipients) they are to, which `recipients` reads: a save
+/// and a delete write them with the letter, or nothing at all.
+pub async fn check_recipients(letters: Arc<dyn Ops>, recipients: impl AsyncFn() -> Vec<(i64, String)>) {
+    let mut t = tester(&letters, None);
+    let insert = |to: &str| Op {
+        text: "one a letter".to_owned(),
+        term: to.to_owned(),
+        ..op("insert")
+    };
+    let one = run(&mut t, insert("ana,bob")).await.as_i64().expect("a key");
+    let names = |names: &[&str]| -> Vec<(i64, String)> { names.iter().map(|name| (one, (*name).to_owned())).collect() };
+    assert_eq!(recipients().await, names(&["ana", "bob"]));
+
+    // Nothing is written when the hook refuses, or the database what it writes, or the scope what it wrote.
+    for refused in ["ana,nobody", "bob"] {
+        let fetched = t.fetch::<Run>(insert(refused)).await;
+        assert_eq!(fetched.status(), StatusCode::FORBIDDEN, "{refused}: {}", fetched.text());
+    }
+    assert_eq!(run(&mut t, insert("ana,ana")).await, json!("Refused"));
+    let update = |version: u64, to: &str| Op {
+        text: "one another".to_owned(),
+        term: to.to_owned(),
+        ..keyed("update", one, version)
+    };
+    assert_eq!(run(&mut t, update(1, "ana,ana")).await, json!("Refused"));
+    assert_eq!(run(&mut t, update(9, "ana")).await, json!("Stale"));
+    assert_eq!(recipients().await, names(&["ana", "bob"]));
+
+    assert_eq!(run(&mut t, update(1, "ana,eve")).await, json!("Updated"));
+    assert_eq!(recipients().await, names(&["ana", "eve"]));
+    assert_eq!(run(&mut t, keyed("delete", one, 1)).await, json!("Changed"));
+    assert_eq!(recipients().await, names(&["ana", "eve"]));
+    assert_eq!(run(&mut t, op("rows")).await.as_array().map(Vec::len), Some(1));
+    // The scope looks at the names, which go before the letter.
+    assert_eq!(run(&mut t, keyed("delete", one, 2)).await, json!("Done"));
+    assert_eq!(recipients().await, []);
+    assert_eq!(run(&mut t, keyed("delete", one, 2)).await, json!("Gone"));
 }

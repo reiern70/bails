@@ -31,7 +31,7 @@ use bails_sqlx::sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteRow,
 };
 use bails_sqlx::sqlx::{self, Connection, FromRow, Row};
-use bails_sqlx::{Counted, Sqlite};
+use bails_sqlx::{Counted, SqlResultExt, Sqlite};
 use http::StatusCode;
 use serde_json::json;
 use suite::{Note, Ops, insert_note, owner};
@@ -457,6 +457,28 @@ async fn the_list_of_sqlite_leaves_out_the_columns_its_table_says() {
     );
 }
 
+#[tokio::test]
+async fn the_records_of_sqlite_are_written_with_the_rows_of_another_table() {
+    let pool = memory(&letters::letter("INTEGER PRIMARY KEY", "BLOB", '"')).await;
+    sqlx::query(letters::LETTER_TO)
+        .execute(&pool)
+        .await
+        .expect("the names have a table");
+    let letters: SqlCrud<Sqlite, letters::Letter> = SqlCrud::new(pool.clone(), letters::table());
+    let letters = letters::with_recipients!(
+        letters,
+        "INSERT INTO letter_to (letter, name) VALUES (?, ?)",
+        "DELETE FROM letter_to WHERE letter = ?"
+    );
+    letters::check_recipients(Arc::new(letters::Letters(letters)), async || {
+        sqlx::query_as(letters::RECIPIENTS)
+            .fetch_all(&pool)
+            .await
+            .expect("the names are read")
+    })
+    .await;
+}
+
 /// A file deleted when the test ends, with SQLite's journal.
 struct Deleted(PathBuf);
 
@@ -837,10 +859,53 @@ async fn the_rows_of_a_table_of_sqlite_without_a_key_are_listed_by_their_places(
         .execute(&pool)
         .await
         .expect("the lines are there");
-    let table = Table::new("import_log")
-        .searched(["line"])
-        .sort("level", "level")
-        .filter("level", "level", Filtered::Values);
-    let lines: SqlList<Sqlite, list::Line> = SqlList::new(pool, table).placed_by(["line", "level"]);
+    let lines: SqlList<Sqlite, list::Line> = SqlList::new(pool, list::table("import_log")).placed_by(["line", "level"]);
     list::check(Arc::new(list::Listed(lines))).await;
+}
+
+#[tokio::test]
+async fn the_rows_of_a_view_of_sqlite_are_keyed_by_a_column() {
+    let pool = memory(list::KEYED_LOG).await;
+    sqlx::query(list::KEYED_LINES)
+        .execute(&pool)
+        .await
+        .expect("the lines are there");
+    let lines: SqlList<Sqlite, list::Line> = SqlList::new(pool, list::table("keyed_log")).keyed_by("line_id");
+    list::check_keyed(Arc::new(list::Listed(lines))).await;
+}
+
+/// A record that is another owner's by the time its row goes stays, though it was in the scope before the hook.
+#[tokio::test]
+async fn a_delete_checks_the_owner_again_after_its_hook() {
+    let pool = memory(
+        "CREATE TABLE note (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, owner BIGINT NOT NULL, \
+         text TEXT NOT NULL, rank BIGINT NOT NULL)",
+    )
+    .await;
+    let table = Table::new("note").columns(["text", "rank"]);
+    let notes: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table).scope("owner", owner);
+    let notes = notes.before_delete(|connection, id, _cx| {
+        Box::pin(async move {
+            sqlx::query("UPDATE note SET owner = 2 WHERE id = ? AND text = 'given'")
+                .bind(id)
+                .execute(connection)
+                .await
+                .or_failed()?;
+            Ok(())
+        })
+    });
+    let notes: Arc<dyn Ops> = Arc::new(notes);
+    let mut ana = suite::tester(&notes, Some(1));
+    assert_eq!(suite::run(&mut ana, suite::insert("given", 1)).await, json!(1));
+    assert_eq!(suite::run(&mut ana, suite::insert("kept", 1)).await, json!(2));
+    assert_eq!(
+        suite::run(&mut ana, suite::keyed("delete", 1, 1)).await,
+        json!("Changed")
+    );
+    assert_eq!(suite::run(&mut ana, suite::keyed("delete", 2, 1)).await, json!("Done"));
+    assert_eq!(
+        suite::run(&mut ana, suite::op("rows")).await,
+        json!([1]),
+        "nothing of the delete refused is written"
+    );
 }
