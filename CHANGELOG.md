@@ -86,6 +86,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   PDF, a `<link rel="icon">` and a `<link rel="preload">`: the file is compiled in and served with its hash, in the form
   of the page's language and style. `bails-convert` writes it for the files in a `<wicket:link>`. `asset!` knows more
   extensions, as those of sound, video and PDF.
+- `bails:srcset` on an `<img>` or a `<source>`, and `bails:imagesrcset` on a `<link rel="preload" as="image">`, put the
+  application's base path before each path of the list, as `bails:src` does before its one (#1815). A list a browser
+  would not read whole does not compile.
 
 ## 0.2.0 (2026-12-26)
 

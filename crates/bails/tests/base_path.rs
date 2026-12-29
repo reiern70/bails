@@ -429,6 +429,9 @@ async fn every_url_the_application_writes_begins_with_the_base_path() {
         "<a href=\"/elsewhere\">",
         "href=\"/shop/site.css\"",
         "src=\"/shop/site.js\"",
+        "imagesrcset=\"/shop/a.png 1x, /shop/a2.png 2x\"",
+        " srcset=\"/shop/a.png?b&amp;c 480w, /shop/a2.png 960w\"",
+        " srcset=\"/plain.png 1x\"",
     ] {
         assert!(html.contains(written), "{written}: {html}");
     }

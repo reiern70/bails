@@ -89,7 +89,8 @@ use proc_macro::TokenStream;
 /// plain `<link rel="stylesheet" href="…">` and `<script type="module" src="…"></script>` in it are asked for as
 /// components ask for theirs (`Component::head`): each URL once on the page, and brought by an Ajax answer too; the
 /// rest only the page writes. `bails:href="/cart.css"`, and `bails:src`, `bails:action`, `bails:formaction` and
-/// `bails:poster`, there and anywhere in a template, write the
+/// `bails:poster`, and `bails:srcset="/a.png 1x, /a2.png 2x"` and `bails:imagesrcset` with a list of paths (#1815), there
+/// and anywhere in a template, write the
 /// attribute after `bails:` with the application's base path in front (#331). `<a bails:page="orders?tab=open">`, on
 /// an `<a>` without a `bails:id` outside the `<bails:head>`s, links to the page mounted under the name `orders`
 /// (`AppBuilder::mount_named`) with those parameters, and marks the link to the page shown with `aria-current="page"`

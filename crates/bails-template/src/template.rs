@@ -244,7 +244,8 @@ pub struct PageAttribute {
 pub struct PathAttribute {
     /// The attribute the path goes into, in lowercase.
     pub name: &'static str,
-    /// The path, its character references replaced.
+    /// The path, its character references replaced; for one of [`PATH_LIST_ATTRIBUTES`], the paths, each with a space and
+    /// its descriptor after it if it has one, and `, ` between them.
     pub path: String,
     /// The file of a `bails:asset`, whose path is from the template's folder (#1814); [`layouts::Read`] finds it.
     ///
@@ -626,7 +627,10 @@ pub const TEXT_ATTRIBUTES: &[&str] = &[
 pub const CAPTION_TYPES: &[&str] = &["submit", "button", "reset"];
 
 /// The attributes that take a path within the application after `bails:` (#331): `bails:href="/favicon.svg"`.
-pub const PATH_ATTRIBUTES: &[&str] = &["href", "src", "action", "formaction", "poster"];
+pub const PATH_ATTRIBUTES: &[&str] = &["href", "src", "action", "formaction", "poster", "srcset", "imagesrcset"];
+
+/// Those of [`PATH_ATTRIBUTES`] that take a list of paths, `/a.png 1x, /a2.png 2x` (#1815).
+pub const PATH_LIST_ATTRIBUTES: &[&str] = &["srcset", "imagesrcset"];
 
 /// The attributes whose value is a URL, which a text never is (#242): what the refusal of one says.
 const URL_ATTRIBUTES: &[&str] = &[
@@ -1387,7 +1391,8 @@ impl Reader<'_> {
                     offset: attribute.offset,
                     message: format!(
                         "unknown attribute `{}`: the `bails:` attributes are bails:id, bails:for, bails:enclosure, \
-                         bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:asset, bails:asset-poster, bails:page, \
+                         bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:srcset, bails:imagesrcset, \
+                         bails:asset, bails:asset-poster, bails:page, \
                          bails:current-class, bails:current-disabled, bails:keep-whitespace, bails:keep-comments and bails:message-…",
                         attribute.name
                     ),
@@ -2697,6 +2702,16 @@ fn path_attributes(element: &Element) -> Result<Vec<PathAttribute>, Error> {
             continue;
         }
         let value = attribute.value.as_deref().unwrap_or("");
+        if PATH_LIST_ATTRIBUTES.contains(&name) {
+            let list = path_list(element, name, value)
+                .map_err(|problem| refused(format!("`{}`: {problem}", attribute.name)))?;
+            found.push(PathAttribute {
+                name,
+                path: list,
+                asset: None,
+            });
+            continue;
+        }
         let path = unescape(value).ok_or_else(|| {
             refused(format!(
                 "`{}` needs a path within the application, as `/favicon.svg`, with no character reference but those of \
@@ -2714,6 +2729,85 @@ fn path_attributes(element: &Element) -> Result<Vec<PathAttribute>, Error> {
         });
     }
     Ok(found)
+}
+
+/// The list of pictures `value` of the attribute `name` of `element` (#1815), as [`PathAttribute::path`] has it: each a
+/// path within the application, with its width, `480w`, or its density, `2x`, after it.
+fn path_list(element: &Element, name: &str, value: &str) -> Result<String, String> {
+    let (goes, on) = match name {
+        "imagesrcset" => (element.is("link"), "a <link rel=\"preload\" as=\"image\">"),
+        _ => (element.is("img") || element.is("source"), "an <img> or a <source>"),
+    };
+    if !goes {
+        return Err(format!("it goes on {on}"));
+    }
+    let value = unescape(value).ok_or(
+        "it needs a list of paths, as `/a.png 1x, /a2.png 2x`, with no character reference but those of `&`, `<`, `>` and \
+         the quotes",
+    )?;
+    let space = |c: char| c.is_ascii_whitespace();
+    let mut list: Vec<String> = Vec::new();
+    // The unit and the size of each, `1x` for one without a descriptor.
+    let mut sizes: Vec<(char, f64)> = Vec::new();
+    let mut rest = value.trim_matches(space);
+    while !rest.is_empty() {
+        // As a browser reads it: a path runs to a space, and a comma at its end ends the picture.
+        let (path, after) = rest.split_at(rest.find(space).unwrap_or(rest.len()));
+        let (path, descriptor, after) = match path.strip_suffix(',') {
+            Some(path) => (path, "", after),
+            None => {
+                let (descriptor, after) = after.split_once(',').unwrap_or((after, ""));
+                (path, descriptor.trim_matches(space), after)
+            }
+        };
+        if path.ends_with(',') {
+            return Err(format!("`{}` has a comma too many", value.escape_debug()));
+        }
+        if let Some(problem) = app_path_problem(path) {
+            return Err(problem);
+        }
+        let size = size_of(descriptor).ok_or_else(|| {
+            format!(
+                "`{}` after `{path}` is neither a width, as `480w`, nor a density, as `2x`, above 0",
+                descriptor.escape_debug()
+            )
+        })?;
+        if sizes.first().is_some_and(|first| first.0 != size.0) {
+            return Err("it has widths and densities: give each picture a width, or each a density".into());
+        }
+        if sizes.contains(&size) {
+            return Err(format!(
+                "`{path}` has the {} of another picture",
+                if size.0 == 'w' { "width" } else { "density" }
+            ));
+        }
+        sizes.push(size);
+        list.push(match descriptor {
+            "" => path.to_owned(),
+            descriptor => format!("{path} {descriptor}"),
+        });
+        rest = after.trim_start_matches(space);
+    }
+    match list.is_empty() {
+        true => Err("it names no picture".into()),
+        false => Ok(list.join(", ")),
+    }
+}
+
+/// The unit and the size of a `descriptor` of a picture in a list, `480w` or `1.5x`; `1x` for an empty one.
+fn size_of(descriptor: &str) -> Option<(char, f64)> {
+    if descriptor.is_empty() {
+        return Some(('x', 1.0));
+    }
+    let unit = descriptor.chars().last().filter(|unit| matches!(unit, 'w' | 'x'))?;
+    let number = &descriptor[..descriptor.len() - 1];
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let written = match number.split_once('.') {
+        Some((whole, part)) => unit == 'x' && digits(whole) && digits(part),
+        None => digits(number),
+    };
+    let size: f64 = written.then(|| number.parse().ok())??;
+    (size > 0.0).then_some((unit, size))
 }
 
 /// Why `path` is not a path within the application (#331), with its query and fragment, that stays below the base path
@@ -4096,6 +4190,57 @@ mod tests {
     }
 
     #[test]
+    fn a_list_of_pictures_is_read_and_a_wrong_one_refused() {
+        for (source, list) in [
+            ("<img bails:srcset=\"/a.png 1x, /a2.png 2x\">", "/a.png 1x, /a2.png 2x"),
+            (
+                "<img bails:srcset=\" /a.png,\n /a2.png   1.5x , \">",
+                "/a.png, /a2.png 1.5x",
+            ),
+            (
+                "<source bails:srcset=\"/a,b.png?c=1&amp;d 480w,/b.png 960w\">",
+                "/a,b.png?c=1&d 480w, /b.png 960w",
+            ),
+            (
+                "<bails:head><link rel=\"preload\" as=\"image\" bails:imagesrcset=\"/a.png\"></bails:head>",
+                "/a.png",
+            ),
+        ] {
+            let mut found = Vec::new();
+            template(source)
+                .unwrap()
+                .visit_paths(&mut |path| {
+                    found.push(path.path.clone());
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+            assert_eq!(found, [list], "{source}");
+        }
+        for (list, problem) in [
+            ("", "needs a list of paths"),
+            (" ", "it names no picture"),
+            ("a.png 1x", "`a.png` is not a path within the application"),
+            ("/a.png 1x, https://example.com/a.png 2x", "is not a path within"),
+            ("/a.png 1x, /../b.png 2x", "`.` or `..` segment"),
+            ("/a.png,, /b.png 2x", "a comma too many"),
+            ("/a.png 1x,, /b.png 2x", "is not a path within"),
+            ("/a.png 2", "neither a width"),
+            ("/a.png 0x", "neither a width"),
+            ("/a.png 1.5w", "neither a width"),
+            ("/a.png 100w 50h", "neither a width"),
+            ("/a.png é", "neither a width"),
+            ("/a.png 100w, /b.png 2x", "widths and densities"),
+            ("/a.png, /b.png 1x", "`/b.png` has the density of another picture"),
+        ] {
+            let message = refused(&format!("<img bails:srcset=\"{list}\">"));
+            assert!(message.contains(problem), "{list}: {message}");
+        }
+        assert!(refused("<video bails:srcset=\"/a.png\"></video>").contains("goes on an <img> or a <source>"));
+        assert!(refused("<img bails:imagesrcset=\"/a.png\">").contains("goes on a <link"));
+        assert!(refused("<img srcset=\"/a.png\" bails:srcset=\"/a.png\">").contains("writes `srcset` itself"));
+    }
+
+    #[test]
     fn an_element_names_a_file_next_to_the_template_with_bails_asset() {
         for (source, name) in [
             ("<img alt=\"\" bails:asset=\"img/a.png\">", "src"),
@@ -4430,7 +4575,8 @@ mod tests {
         assert_eq!(
             refused("<p bails:enclosur=\"a\"></p>"),
             "unknown attribute `bails:enclosur`: the `bails:` attributes are bails:id, bails:for, bails:enclosure, \
-             bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:asset, bails:asset-poster, bails:page, bails:current-class, \
+             bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:srcset, bails:imagesrcset, \
+             bails:asset, bails:asset-poster, bails:page, bails:current-class, \
              bails:current-disabled, bails:keep-whitespace, \
              bails:keep-comments and bails:message-…"
         );

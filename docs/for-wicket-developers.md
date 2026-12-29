@@ -207,7 +207,9 @@ belong on hosts of their own.
 A proxy that removes the base path before it passes the request on, which Wicket's relative URLs allow, is told with
 `AppBuilder::base_path_stripped(true)` (#330). A path within the application written by hand in a template is
 `bails:href="/favicon.svg"`, and `bails:src`, `bails:action`, `bails:formaction` and `bails:poster` alike: the base
-path goes in front of it, as Wicket resolves its markup's relative URLs. In code it is `RenderContext::url_of_path`,
+path goes in front of it, as Wicket resolves its markup's relative URLs. It goes in front of each path of a list too,
+`bails:srcset="/cover.jpg 1x, /cover-2x.jpg 2x"` on an `<img>` or a `<source>` and `bails:imagesrcset` on a
+`<link rel="preload" as="image">` (#1815); a plain `srcset` stays as it is written, as a plain `src` does. In code it is `RenderContext::url_of_path`,
 and a head item's is `HeadItem::in_app` (#331).
 
 ## Development mode
