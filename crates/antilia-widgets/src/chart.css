@@ -1,6 +1,6 @@
 /*
- * The chart the server draws as SVG (#881): its grid, its axis' values and labels, its bars, its line and its points,
- * each a link to its rows.
+ * The chart the server draws as SVG (#881): its grid, its axis' values and labels, its bars, its line, its points and the parts
+ * of its pie (#1885), each a link to its rows.
  */
 
 .antilia-chart {
@@ -12,6 +12,7 @@
 	width: 100%;
 	height: auto;
 	overflow: visible;
+	color-scheme: var(--antilia-theme-color-scheme, inherit);
 }
 
 .antilia-chart-grid {
@@ -24,7 +25,9 @@
 }
 
 .antilia-chart-tick,
-.antilia-chart-label {
+.antilia-chart-label,
+.antilia-chart-value,
+.antilia-chart-legend {
 	fill: var(--antilia-theme-text, CanvasText);
 	font-size: 12px;
 }
@@ -37,6 +40,64 @@
 .antilia-chart-line {
 	stroke: var(--antilia-theme-primary, LinkText);
 	stroke-width: 2;
+}
+
+.antilia-chart-legend {
+	font-size: 14px;
+}
+
+.antilia-chart-pie {
+	stroke: var(--antilia-theme-border, GrayText);
+}
+
+.antilia-chart-part {
+	stroke: var(--antilia-theme-surface, Canvas);
+	stroke-width: 2;
+}
+
+.antilia-chart-part-1 {
+	fill: #257de0;
+	fill: light-dark(#257de0, #338ced);
+}
+
+.antilia-chart-part-2 {
+	fill: #f47230;
+	fill: light-dark(#f47230, #e76624);
+}
+
+.antilia-chart-part-3 {
+	fill: #00b894;
+	fill: light-dark(#00b894, #00a888);
+}
+
+.antilia-chart-part-4 {
+	fill: #f2a600;
+	fill: light-dark(#f2a600, #d28e05);
+}
+
+.antilia-chart-part-5 {
+	fill: #ee7fac;
+	fill: light-dark(#ee7fac, #e24d8b);
+}
+
+.antilia-chart-part-6 {
+	fill: #008a17;
+	fill: light-dark(#008a17, #0aac23);
+}
+
+.antilia-chart-part-7 {
+	fill: #6a4ce2;
+	fill: light-dark(#6a4ce2, #9887ef);
+}
+
+.antilia-chart-part-8 {
+	fill: #ec4647;
+	fill: light-dark(#ec4647, #eb6263);
+}
+
+.antilia-chart-link:hover .antilia-chart-part,
+.antilia-chart-link:focus .antilia-chart-part {
+	opacity: 0.8;
 }
 
 .antilia-chart-link:hover .antilia-chart-bar,

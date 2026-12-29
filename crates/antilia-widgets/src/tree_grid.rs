@@ -49,6 +49,7 @@ use std::sync::Arc;
 use bails::ajax::AjaxAttributes;
 use bails::asset::Asset;
 use bails::data::{Sort, SortOrder};
+use bails::load::Loads;
 use bails::markup::Node;
 use bails::resource::Answer;
 use bails::{
@@ -69,6 +70,7 @@ use crate::tree::{
     NodeIcon, NodeIcons, NotFoundHandler, Texts, branch_children, decode, hexadecimal, link_event, node_markup,
     nodes_prefix, not_found, owner, write_icon_parts, write_part,
 };
+use crate::tree_source::{self, Loading, Nodes};
 use crate::{assets, modules};
 
 /// The event a branch's toggle sends, with [`KEY_FIELD`].
@@ -118,7 +120,12 @@ pub(crate) static TREE_GRID_CSS: Asset = Asset::new(
     include_bytes!("tree_grid.css"),
 );
 
-/// What a [`TreeGrid`] shows, read for the page's state `S` as the grid renders and as it handles an event.
+/// What a [`TreeGrid`] or a [`Tree`](crate::Tree) shows, read for the page's state `S` as it renders and as it handles
+/// an event: nodes at hand. Those of a database are a [`TreeSource`](crate::TreeSource)'s, which a
+/// [`LoadedTree`](crate::LoadedTree) loads (#1887).
+///
+/// A node named in the user's language asks the request for its text, `current::request()` of
+/// [`bails::current`].
 pub trait TreeProvider<S>: Send + Sync {
     /// A node, whose fields its columns' templates write.
     type Node: Serialize;
@@ -134,6 +141,17 @@ pub trait TreeProvider<S>: Send + Sync {
 
     /// The key of a node, unique in the tree, of at most [`MOST_KEY`] bytes.
     fn key(&self, node: &Self::Node) -> String;
+
+    /// Whether its nodes are [loaded](Self::loading) for the request; for [`LoadedTree`](crate::LoadedTree) alone.
+    #[doc(hidden)]
+    const LOADS: bool = false;
+
+    /// What loads its nodes for the request, in place of [`roots`](Self::roots) and [`children`](Self::children).
+    #[doc(hidden)]
+    fn loading(&self, state: &S) -> Option<Loading<Self::Node>> {
+        let _ = state;
+        None
+    }
 }
 
 /// What a [`TreeGrid`] keeps in the page's state: the branches open, the row selected, the widths of the columns the
@@ -524,12 +542,21 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
     fn rows(&self, state: &S, grid: &TreeGridState) -> Result<Vec<Row<P::Node>>> {
         let mut rows = Vec::new();
         let mut seen = HashSet::new();
-        self.walk(state, grid, self.provider.roots(state)?, 1, &mut seen, &mut rows)?;
+        let nodes = Nodes::shown(&self.provider, state, &grid.expanded)?;
+        self.walk(&nodes, state, grid, nodes.roots()?, 1, &mut seen, &mut rows)?;
         Ok(rows)
     }
 
+    /// Declares what its provider loads for it.
+    fn declare(&self, state: &S, loads: &mut Loads<'_>) {
+        let open = self.state.get(state).map(|grid| &grid.expanded);
+        tree_source::declare(&self.provider, state, open, loads);
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         &self,
+        read: &Nodes<'_, S, P>,
         state: &S,
         grid: &TreeGridState,
         mut nodes: Vec<P::Node>,
@@ -548,11 +575,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             }
             let branch = self.provider.has_children(state, &node);
             let expanded = branch && level < MOST_LEVEL && grid.expanded.contains(&key);
-            let children = if expanded {
-                self.provider.children(state, &node)?
-            } else {
-                Vec::new()
-            };
+            let children = if expanded { read.children(&node)? } else { Vec::new() };
             rows.push(Row {
                 node,
                 key,
@@ -561,7 +584,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
                 expanded,
             });
             if expanded {
-                self.walk(state, grid, children, level + 1, seen, rows)?;
+                self.walk(read, state, grid, children, level + 1, seen, rows)?;
             }
         }
         Ok(())
@@ -981,11 +1004,11 @@ where
     }
 
     fn loadless() -> bool {
-        true
+        !P::LOADS
     }
 
     fn is_loadless(&self) -> bool {
-        true
+        !P::LOADS
     }
 
     fn handleless() -> bool {
@@ -1036,11 +1059,15 @@ where
     }
 
     fn loadless() -> bool {
-        true
+        !P::LOADS
     }
 
     fn is_loadless(&self) -> bool {
-        true
+        !P::LOADS
+    }
+
+    fn loaders(&self, state: &S, loads: &mut Loads<'_>) {
+        self.grid.declare(state, loads);
     }
 
     fn handleless() -> bool {
@@ -1222,11 +1249,15 @@ where
     }
 
     fn loadless() -> bool {
-        true
+        !P::LOADS
     }
 
     fn is_loadless(&self) -> bool {
-        true
+        !P::LOADS
+    }
+
+    fn loaders(&self, state: &S, loads: &mut Loads<'_>) {
+        self.declare(state, loads);
     }
 
     fn handleless() -> bool {
@@ -1364,27 +1395,28 @@ where
         name: &'a str,
         params: &'a Params,
         state: &'a mut S,
-        _cx: &'a ResourceContext<'_>,
+        cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
-        let answer = if self.json && name == CHILDREN_RESOURCE {
-            self.grid(state).and_then(|grid| {
-                branch_children(
-                    &self.provider,
-                    &grid.expanded,
-                    params,
-                    &self.icons_of(state),
-                    &|nodes| {
-                        self.order(grid, nodes);
-                    },
-                )
-            })
-        } else {
-            Err(Error::new(
-                ErrorKind::NotFound,
-                format!("the tree grid has no resource `{name}`"),
-            ))
-        };
-        Box::pin(std::future::ready(answer))
+        Box::pin(async move {
+            if !self.json || name != CHILDREN_RESOURCE {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    format!("the tree grid has no resource `{name}`"),
+                ));
+            }
+            let state = &*state;
+            let grid = self.grid(state)?;
+            let order = |nodes: &mut [P::Node]| self.order(grid, nodes);
+            branch_children(
+                &self.provider,
+                &grid.expanded,
+                params,
+                &self.icons_of(state),
+                &order,
+                cx,
+            )
+            .await
+        })
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {

@@ -26,6 +26,9 @@ uuid = ["dep:uuid", "sqlx/uuid"]
 # Records keyed by a `chrono` date, time or timestamp column (#911).
 chrono = ["dep:chrono", "sqlx/chrono"]
 
+# sqlx's derives, as `#[derive(FromRow)]` of `bails_sqlx::sqlx::FromRow` (#1831).
+derive = ["sqlx/derive"]
+
 [dependencies]
 bails.workspace = true
 bytes.workspace = true
@@ -58,4 +61,4 @@ workspace = true
 
 # docs.rs documents every driver.
 [package.metadata.docs.rs]
-features = ["sqlite", "postgres", "mysql", "tls", "uuid", "chrono"]
+features = ["sqlite", "postgres", "mysql", "tls", "uuid", "chrono", "derive"]

@@ -3,7 +3,9 @@
  * link comes into sight, saying «Loading…» meanwhile; sends the actions of the entries' elements with their keys; Enter
  * on an entry sends its action, Page Down and Page Up move between the entries of a feed; scrolls a list back to its
  * first entry for the server's call, moves the entries an answer adds (#1010) after those shown, and numbers those left
- * once an answer took some out (#1523). It writes no markup, only the status' text and ARIA attributes.
+ * once an answer took some out (#1523). A list with data-antilia-upwards (#1888) has its newest entry last: it starts at
+ * its end and stays there as it renders again, or where the user scrolled to, and asks for the earlier entries as the
+ * link at its top comes into sight. It writes no markup, only the status' text and ARIA attributes.
  */
 
 /** An infinite list, the component's element. */
@@ -53,6 +55,12 @@ const FIRST = 'data-antilia-first';
 /** The attribute of a status rendered alone when the list has more to show. */
 const HAS_MORE = 'data-antilia-more';
 
+/** The attribute of a list that grows upwards. */
+const UPWARDS = 'data-antilia-upwards';
+
+/** How far from its end, in pixels, a list that grows upwards still counts as at it. */
+const AT_END = 24;
+
 /** The event of the timer that asks for the entries shown again. */
 const TIMER_EVENT = 'timer';
 
@@ -67,6 +75,20 @@ const failed = new WeakSet<HTMLElement>();
 
 /** The lists that lack entries and have no link to ask for them, which ask once the current call is done. */
 const short = new Set<HTMLElement>();
+
+/** Where a list that grows upwards is scrolled to: its end, or how far an entry is from its top. */
+interface Place {
+	list: HTMLElement;
+	parent: Element | null;
+	scroll: number;
+	held: string;
+	atEnd: boolean;
+	key: string | null;
+	top: number;
+}
+
+/** The places of the lists that grow upwards, by their ids, for when they are rendered again. */
+const places = new Map<string, Place>();
 
 /** Whether the lists' links are to be watched anew once the current task ends. */
 let scanning = false;
@@ -83,6 +105,81 @@ function entriesOf(list: HTMLElement): HTMLElement[] {
 	return Array.from(list.querySelectorAll<HTMLElement>(ENTRY)).filter((entry) => listOf(entry) === list);
 }
 
+function isUpwards(list: HTMLElement): boolean {
+	return list.hasAttribute(UPWARDS);
+}
+
+/** How far `entry` is from the top of its list as shown. */
+function offsetOf(list: HTMLElement, entry: HTMLElement): number {
+	return entry.getBoundingClientRect().top - list.getBoundingClientRect().top;
+}
+
+/** What tells that a list holds the same as before: its height, and its entries from the first to the last. */
+function heldBy(list: HTMLElement): string {
+	const entries = entriesOf(list);
+	const keys = [entries[0], entries.at(-1)].map((entry) => entry?.getAttribute('data-key') ?? '');
+	return JSON.stringify([list.scrollHeight, entries.length, ...keys]);
+}
+
+/** Remembers where a list that grows upwards is: at its end when `atEnd` says that it was sent there. */
+function remember(list: HTMLElement, atEnd = false): void {
+	const entry = entriesOf(list).find((each) => offsetOf(list, each) + each.offsetHeight > 0);
+	places.set(list.id, {
+		list,
+		parent: list.parentElement,
+		scroll: list.scrollTop,
+		held: heldBy(list),
+		atEnd: atEnd || list.scrollHeight - list.scrollTop - list.clientHeight <= AT_END,
+		key: entry?.getAttribute('data-key') ?? null,
+		top: entry ? offsetOf(list, entry) : 0,
+	});
+}
+
+/**
+ * Remembers where a list scrolled to since, unless its scroll is not the user's: what it holds changed, or it moved in
+ * the page, as into the wrapper of its scroll bar, which scrolls it back to its top.
+ */
+function note(list: HTMLElement): void {
+	const was = places.get(list.id);
+	if (was?.list === list && was.parent === list.parentElement && was.held === heldBy(list) && was.scroll !== list.scrollTop) {
+		remember(list);
+	}
+}
+
+/** Scrolls a list that grows upwards to where it was before what it holds changed; to its end at first. */
+function restore(list: HTMLElement): void {
+	const was = places.get(list.id);
+	const entry = was && !was.atEnd ? entriesOf(list).find((each) => each.getAttribute('data-key') === was.key) : undefined;
+	if (was && entry) {
+		list.scrollTop += offsetOf(list, entry) - was.top;
+	}
+	const toEnd = !was || was.atEnd;
+	if (toEnd) {
+		list.scrollTop = list.scrollHeight;
+	}
+	remember(list, toEnd);
+}
+
+/** Runs `change` on a list, which stays where it is if it grows upwards. */
+function still(list: HTMLElement, change: () => void): void {
+	if (!isUpwards(list)) {
+		change();
+		return;
+	}
+	note(list);
+	change();
+	restore(list);
+}
+
+function scrolled(event: Event): void {
+	if (event.target instanceof HTMLElement && event.target.matches(`${LIST}[${UPWARDS}]`)) {
+		note(event.target);
+		if (places.get(event.target.id)?.parent !== event.target.parentElement) {
+			restore(event.target);
+		}
+	}
+}
+
 function send(list: HTMLElement, action: string, key: string | null): boolean {
 	if (action.length > MOST_SENT || (key !== null && key.length > MOST_SENT)) {
 		return false;
@@ -95,7 +192,7 @@ function send(list: HTMLElement, action: string, key: string | null): boolean {
 		// With these, the server sends the next entries alone when the list shows what it thinks.
 		const entries = entriesOf(list);
 		fields.shown = String(entries.length);
-		const last = entries.at(-1)?.getAttribute('data-key') ?? '';
+		const last = entries.at(isUpwards(list) ? 0 : -1)?.getAttribute('data-key') ?? '';
 		if (last.length <= MOST_SENT) {
 			fields.last = last;
 		}
@@ -113,9 +210,11 @@ function more(list: HTMLElement, clicked: boolean): void {
 	loading.add(list);
 	const status = list.querySelector<HTMLElement>(`:scope > ${STATUS}`);
 	if (status) {
-		status.textContent = list.getAttribute('data-antilia-loading') ?? '';
-		status.classList.add(LOADING);
-		status.hidden = false;
+		still(list, () => {
+			status.textContent = list.getAttribute('data-antilia-loading') ?? '';
+			status.classList.add(LOADING);
+			status.hidden = false;
+		});
 	}
 	list.setAttribute('aria-busy', 'true');
 	if (!send(list, MORE_ACTION, null)) {
@@ -128,9 +227,11 @@ function done(list: HTMLElement): void {
 	list.setAttribute('aria-busy', 'false');
 	const status = list.querySelector<HTMLElement>(`:scope > ${STATUS}`);
 	if (status?.classList.contains(LOADING)) {
-		status.classList.remove(LOADING);
-		status.textContent = '';
-		status.hidden = true;
+		still(list, () => {
+			status.classList.remove(LOADING);
+			status.textContent = '';
+			status.hidden = true;
+		});
 	}
 }
 
@@ -146,7 +247,7 @@ function seen(entries: IntersectionObserverEntry[]): void {
 function observer(root: HTMLElement | null): IntersectionObserver {
 	let found = observers.get(root);
 	if (!found) {
-		found = new IntersectionObserver(seen, { root, rootMargin: '0px 0px 80px 0px' });
+		found = new IntersectionObserver(seen, { root, rootMargin: '80px 0px' });
 		observers.set(root, found);
 	}
 	return found;
@@ -161,6 +262,12 @@ function scan(): void {
 			list.style.height = height;
 		}
 	}
+	for (const list of document.querySelectorAll<HTMLElement>(`${LIST}[${UPWARDS}]`)) {
+		// The entries stay by this module alone, not by the browser too.
+		list.style.setProperty('overflow-anchor', 'none');
+		note(list);
+		restore(list);
+	}
 	if (typeof IntersectionObserver !== 'function') {
 		return;
 	}
@@ -170,7 +277,8 @@ function scan(): void {
 	observers.clear();
 	for (const list of document.querySelectorAll<HTMLElement>(LIST)) {
 		const link = list.querySelector<HTMLElement>(`:scope > ${MORE}`);
-		if (link) {
+		// Until its style sheets are there, a list does not scroll, and the top of one that grows upwards is in sight.
+		if (link && (!isUpwards(list) || document.readyState === 'complete')) {
 			observer(list.classList.contains(SCROLLING) ? list : null).observe(link);
 		}
 	}
@@ -242,28 +350,40 @@ function top(target: { id?: unknown }): void {
 		return;
 	}
 	if (element.classList.contains(SCROLLING)) {
-		element.scrollTop = 0;
+		element.scrollTop = isUpwards(element) ? element.scrollHeight : 0;
+		if (isUpwards(element)) {
+			remember(element, true);
+		}
 	} else if (element.getBoundingClientRect().top < 0) {
 		element.scrollIntoView();
 	}
 }
 
-/** Puts the entries of the answer, at the list's end in an element of their own, after those shown, with the new end. */
+/** Puts the entries of the answer in their place: see `insert`. */
 function added(target: { id?: unknown }): void {
 	const list = typeof target?.id === 'string' ? document.getElementById(target.id) : null;
 	const box = list && document.getElementById(`${list.id}:entries`);
 	if (!list?.matches(LIST) || !box || box.parentElement !== list) {
 		return;
 	}
+	still(list, () => insert(list, box));
+}
+
+/**
+ * Puts the entries of `box`, an element at the list's end, after those shown, or before them in a list that grows
+ * upwards, with the new end.
+ */
+function insert(list: HTMLElement, box: HTMLElement): void {
 	const status = list.querySelector<HTMLElement>(`:scope > ${STATUS}`);
 	const shown = entriesOf(list).filter((entry) => !box.contains(entry));
 	const keys = new Set(shown.map((entry) => entry.getAttribute('data-key')));
 	const fresh = Array.from(box.querySelectorAll<HTMLElement>(`:scope > ${ENTRY}`));
 	const count = fresh[0]?.getAttribute('aria-setsize');
+	const before = isUpwards(list) ? (shown[0] ?? box) : status;
 	for (const entry of fresh) {
 		// One whose row moved since is shown already.
 		if (!keys.has(entry.getAttribute('data-key'))) {
-			list.insertBefore(entry, status);
+			list.insertBefore(entry, before);
 		}
 	}
 	for (const entry of shown) {
@@ -290,14 +410,15 @@ function fit(target: { id?: unknown; fill?: unknown }): void {
 	if (!list?.matches(LIST) || !status?.hasAttribute(COUNT)) {
 		return;
 	}
-	for (const entry of entriesOf(list)) {
+	const upwards = isUpwards(list);
+	for (const entry of upwards ? [] : entriesOf(list)) {
 		if (status.compareDocumentPosition(entry) & Node.DOCUMENT_POSITION_FOLLOWING) {
 			list.insertBefore(entry, status);
 		}
 	}
 	const entries = entriesOf(list);
-	const first = Number(status.getAttribute(FIRST));
 	const count = status.getAttribute(COUNT) ?? '';
+	const first = upwards ? Number(count) - entries.length + 1 : Number(status.getAttribute(FIRST));
 	for (const [index, entry] of entries.entries()) {
 		const place = String(first + index);
 		if (entry.getAttribute('aria-posinset') !== place) {
@@ -325,6 +446,8 @@ function isTick(call: unknown): boolean {
 function start(): void {
 	document.addEventListener('click', click);
 	document.addEventListener('keydown', keydown);
+	document.addEventListener('scroll', scrolled, { capture: true, passive: true });
+	window.addEventListener('load', rescan);
 	const bails = window.Bails;
 	bails?.register(TOP_CALL, top as (...args: never[]) => unknown);
 	bails?.register(ADDED_CALL, added as (...args: never[]) => unknown);

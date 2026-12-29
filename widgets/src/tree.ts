@@ -6,7 +6,8 @@
  * and closes its branches itself: it reads a branch's children the first time from the tree's resource, builds their
  * items from the tree's templates with the DOM, filling their fields as text alone, and tells the server what opened
  * or closed. It sets the indent of each node and the height of a tree by their styles, from their aria-level and
- * data-antilia-height, again after each Ajax call.
+ * data-antilia-height, again after each Ajax call. In a tree with data-antilia-tree-multiple Ctrl, or Command, selects
+ * one node more or leaves it out and Shift those from the last clicked (#1886).
  */
 
 import { copyPart, drawIcon, fill, isNode, type JsonNode, keepIcons, MOST_LEVEL, MOST_NODES, nodeId, readChildren } from './shared/tree-nodes.ts';
@@ -25,6 +26,9 @@ const ACTION = '[data-antilia-tree-action]';
 
 /** The links of a node, which the nodes stand for. */
 const LINKS = 'a.antilia-tree-toggle, a.antilia-tree-content';
+
+/** How a selection changes those there are, in a tree of several: one alone, one more or less, or a range. */
+type Mode = 'one' | 'toggle' | 'range';
 
 /** What a click on a node leaves to itself. */
 const OWN_CLICK = 'input, select, textarea, button, label';
@@ -252,32 +256,78 @@ function toggle(item: HTMLLIElement, open?: boolean): void {
 	}
 }
 
-/** The node a JSON tree shows selected: the one whose key the tree keeps. */
+function isMultiple(tree: HTMLElement): boolean {
+	return tree.hasAttribute('data-antilia-tree-multiple');
+}
+
+/** The keys of the nodes selected in a JSON tree. */
+function selectionOf(tree: HTMLElement): Set<string> {
+	if (!isMultiple(tree)) {
+		const key = tree.getAttribute('data-antilia-tree-selected');
+		return new Set(key === null ? [] : [key]);
+	}
+	try {
+		const keys: unknown = JSON.parse(tree.getAttribute('data-antilia-tree-selection') ?? '[]');
+		return new Set(Array.isArray(keys) ? keys.filter((key) => typeof key === 'string') : []);
+	} catch {
+		return new Set();
+	}
+}
+
+/** Shows the nodes a JSON tree keeps selected so. */
 function markSelected(tree: HTMLElement): void {
-	const key = tree.getAttribute('data-antilia-tree-selected');
+	const keys = selectionOf(tree);
 	for (const item of Array.from(tree.querySelectorAll<HTMLLIElement>(ITEM))) {
 		if (treeOf(item) !== tree || !item.hasAttribute('aria-selected')) {
 			continue;
 		}
-		const selected = item.getAttribute('data-key') === key;
+		const selected = keys.has(item.getAttribute('data-key') ?? '');
 		item.setAttribute('aria-selected', String(selected));
 		item.classList.toggle('antilia-tree-item--selected', selected);
 	}
 }
 
-function select(item: HTMLLIElement): void {
+/** Changes the nodes a JSON tree of several keeps selected, as the server does. */
+function choose(tree: HTMLElement, item: HTMLLIElement, mode: Mode): void {
+	const key = item.getAttribute('data-key') ?? '';
+	let keys = selectionOf(tree);
+	if (mode === 'toggle') {
+		if (!keys.delete(key)) {
+			keys.add(key);
+		}
+	} else if (mode === 'range') {
+		const items = itemsOf(tree);
+		const to = items.indexOf(item);
+		const anchor = items.findIndex((each) => each.getAttribute('data-key') === tree.getAttribute('data-antilia-tree-anchor'));
+		const from = anchor < 0 ? to : anchor;
+		const range = items.slice(Math.min(from, to), Math.max(from, to) + 1).filter((each) => each.hasAttribute('aria-selected'));
+		keys = new Set(range.map((each) => each.getAttribute('data-key') ?? ''));
+	} else {
+		keys = new Set([key]);
+	}
+	if (mode !== 'range') {
+		tree.setAttribute('data-antilia-tree-anchor', key);
+	}
+	tree.setAttribute('data-antilia-tree-selection', JSON.stringify(Array.from(keys)));
+}
+
+function select(item: HTMLLIElement, mode: Mode = 'one'): void {
 	const tree = treeOf(item);
 	if (!tree || !item.hasAttribute('aria-selected')) {
 		return;
 	}
 	if (isJson(tree)) {
-		if (tree.hasAttribute('data-antilia-tree-open-on-select') && item.getAttribute('aria-expanded') === 'false') {
+		if (mode === 'one' && tree.hasAttribute('data-antilia-tree-open-on-select') && item.getAttribute('aria-expanded') === 'false') {
 			toggle(item, true);
 		}
-		tree.setAttribute('data-antilia-tree-selected', item.getAttribute('data-key') ?? '');
+		if (isMultiple(tree)) {
+			choose(tree, item, mode);
+		} else {
+			tree.setAttribute('data-antilia-tree-selected', item.getAttribute('data-key') ?? '');
+		}
 		markSelected(tree);
 	}
-	send(item, 'select');
+	send(item, 'select', mode === 'one' ? {} : { mode });
 }
 
 function prepare(tree: HTMLElement): void {
@@ -344,10 +394,34 @@ function scan(root: ParentNode): void {
 	trees.forEach(prepare);
 }
 
+/** Whether a click on `target` with Ctrl or Shift selects its node beside others, in place of what the browser does. */
+function selectsSeveral(tree: HTMLElement, item: HTMLLIElement, target: Element): boolean {
+	return isMultiple(tree) && item.hasAttribute('aria-selected') && !target.closest(`${ACTION}, ${TOGGLE}, ${OWN_CLICK}`);
+}
+
+/** Keeps a click with Shift from selecting the text between. */
+function mousedown(event: MouseEvent): void {
+	const target = event.target instanceof Element ? event.target : null;
+	const item = target?.closest<HTMLLIElement>(ITEM);
+	const tree = item && treeOf(item);
+	if (event.shiftKey && target && item && tree && selectsSeveral(tree, item, target)) {
+		event.preventDefault();
+	}
+}
+
 function click(event: MouseEvent): void {
 	const target = event.target instanceof Element ? event.target : null;
 	const item = target?.closest<HTMLLIElement>(ITEM);
-	if (!target || !item || !treeOf(item) || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) {
+	const tree = item && treeOf(item);
+	if (!target || !item || !tree || event.button !== 0) {
+		return;
+	}
+	if (event.ctrlKey || event.metaKey || event.shiftKey) {
+		if (selectsSeveral(tree, item, target)) {
+			event.preventDefault();
+			focus(item);
+			select(item, event.shiftKey ? 'range' : 'toggle');
+		}
 		return;
 	}
 	const action = target.closest(ACTION);
@@ -369,7 +443,11 @@ function click(event: MouseEvent): void {
 function keydown(event: KeyboardEvent): void {
 	const item = event.target instanceof HTMLLIElement && event.target.matches(ITEM) ? event.target : null;
 	const tree = item && treeOf(item);
-	if (!item || !tree || event.altKey || event.ctrlKey || event.metaKey) {
+	if (!item || !tree || event.altKey) {
+		return;
+	}
+	const several = isMultiple(tree);
+	if ((event.ctrlKey || event.metaKey) && !(several && event.key === ' ')) {
 		return;
 	}
 	const items = itemsOf(tree);
@@ -378,11 +456,14 @@ function keydown(event: KeyboardEvent): void {
 	let handled = true;
 	switch (event.key) {
 		case 'ArrowDown':
-			focus(items[at + 1]);
+		case 'ArrowUp': {
+			const next = items[event.key === 'ArrowDown' ? at + 1 : at - 1];
+			focus(next);
+			if (next && several && event.shiftKey) {
+				select(next, 'range');
+			}
 			break;
-		case 'ArrowUp':
-			focus(items[at - 1]);
-			break;
+		}
 		case 'Home':
 			focus(items[0]);
 			break;
@@ -406,7 +487,7 @@ function keydown(event: KeyboardEvent): void {
 		case 'Enter':
 		case ' ':
 			if (item.hasAttribute('aria-selected')) {
-				select(item);
+				select(item, !several || event.key === 'Enter' ? 'one' : event.shiftKey ? 'range' : 'toggle');
 			} else if (expanded !== null) {
 				toggle(item);
 			}
@@ -420,6 +501,7 @@ function keydown(event: KeyboardEvent): void {
 }
 
 function start(): void {
+	document.addEventListener('mousedown', mousedown);
 	document.addEventListener('click', click);
 	document.addEventListener('keydown', keydown);
 	const bails = window.Bails;

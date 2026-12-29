@@ -95,6 +95,41 @@ what it has without them, as `#[sqlx(default)]` does.
 A table that keeps its deleted rows names the column that marks them, a boolean:
 `Table::marks_deleted("deleted")`. A delete then writes `TRUE` into it, and no other statement sees the row again.
 
+A record edited with a list of its own, as a room with its moderators, writes the rows of the other table in its own
+transaction, with a hook that runs once its row is written, and another before it is deleted:
+
+```rust
+SqlCrud::new(pool, table)
+    .after_save(|connection, id, room: &Room, _cx| {
+        Box::pin(async move {
+            sqlx::query("DELETE FROM moderator WHERE room_id = ?")
+                .bind(id)
+                .execute(&mut *connection)
+                .await
+                .or_failed()?;
+            for user in &room.moderators {
+                sqlx::query("INSERT INTO moderator (room_id, user_id) VALUES (?, ?)")
+                    .bind(id)
+                    .bind(user)
+                    .execute(&mut *connection)
+                    .await
+                    .or_failed()?;
+            }
+            Ok(())
+        })
+    })
+    .before_delete(|connection, id, _cx| {
+        Box::pin(async move {
+            let deleted = sqlx::query("DELETE FROM moderator WHERE room_id = ?").bind(id);
+            deleted.execute(connection).await.or_failed()?;
+            Ok(())
+        })
+    })
+```
+
+An error of a hook leaves nothing written. `or_failed`, of `bails_sqlx::SqlResultExt`, gives the error of a statement of
+`sqlx` as Bails' own, in a page too.
+
 ## The records in each request
 
 `SqlCrud` hold the database's pool, but a page builds its components without a request. The application puts the
