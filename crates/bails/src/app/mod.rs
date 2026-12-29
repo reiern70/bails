@@ -284,6 +284,10 @@ pub struct App {
 }
 
 impl App {
+    pub(crate) fn of(inner: Arc<Inner>) -> Self {
+        Self { inner }
+    }
+
     /// Starts building an application.
     pub fn builder() -> AppBuilder {
         AppBuilder::default()

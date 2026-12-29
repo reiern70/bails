@@ -83,6 +83,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   application's and the other modules', read and changed as those: `cx.session::<S>()`. Bails writes **session format 7**
   for it, which 0.2.0 does not read. To do, only where servers of both versions run at once: deploy first with
   `session_format(6)`, then without; `docs/hosting.md` says how.
+- `App::end_session(&key)` ends the session of another user (#1876), as an administrator does: it is gone from the store,
+  with its pages' states, and its open pages load again at once, on every server. A handler has the application from
+  `current::request()`'s `app()`. `AccessContext::session_key` and `current::request()`'s `session_key` give the key too.
+  To do, for a `SessionStore` of your own: write its `find`, without which `end_session` answers an error.
 
 ## 0.2.0 (2026-12-26)
 

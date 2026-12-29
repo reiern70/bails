@@ -266,6 +266,7 @@ async fn the_redis_store_passes_the_session_store_suite() {
     let store = server.store().await;
 
     SessionStoreSuite::new(&store.sessions()).run().await;
+    SessionStoreSuite::new(&store.sessions()).finding().await;
     SessionIdSuite::new(store.sessions()).run().await;
 }
 

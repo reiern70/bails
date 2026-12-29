@@ -272,6 +272,9 @@ impl DataPage for DeskPage {
 `end_session` drops the session with all it kept, and the states of its pages, so the back button shows nothing that
 works.
 
+An administrator ends the session of another with `App::end_session` and the session's key, such as the one of
+`PageConnection::session_key`: that user's open pages load again at once, and the rule sends them to sign in.
+
 Whether a record is the user's own is for the page to say, which knows the record: `DataPage::access` is given the
 page's parameters, and is asked before the rule.
 

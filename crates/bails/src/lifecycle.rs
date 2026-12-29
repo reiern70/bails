@@ -1146,6 +1146,8 @@ pub enum SessionEnd {
     /// The store let it go before its time, to keep within a limit of its own, as a full
     /// [`MemorySessionStore`](crate::MemorySessionStore) does.
     Evicted,
+    /// The application ended it, from outside the session ([`App::end_session`], #1876), as an administrator does.
+    Revoked,
     /// Its record no longer reads, as after a change of the application's type of session data: the browser's next
     /// request starts a new session.
     Unreadable,

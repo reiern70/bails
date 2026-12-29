@@ -357,7 +357,24 @@ pub trait SessionStore: Send + Sync {
         let _ = limit;
         Box::pin(ready(Ok(Vec::new())))
     }
+
+    /// The id of the session that lives and that `is` says is the one, among all those the store keeps, on every server
+    /// that shares it; `None` when none is (#1876). [`App::end_session`](crate::App::end_session) finds with it the
+    /// session of a [`SessionKey`], which is made from the id and does not tell it. It may read every id, a part at a
+    /// time, and never the sessions; an administrator ends a session now and then, so it needs no index.
+    ///
+    /// By default an error of kind [`Internal`](ErrorKind::Internal): a store that cannot tell, as one in the browser.
+    fn find<'a>(&'a self, is: &'a IsSession<'a>) -> BoxFuture<'a, Result<Option<SessionId>>> {
+        let _ = is;
+        Box::pin(ready(Err(Error::new(
+            ErrorKind::Internal,
+            "the session store cannot find a session by its key: see `SessionStore::find`",
+        ))))
+    }
 }
+
+/// Whether a session's id is the one [`SessionStore::find`] looks for.
+pub type IsSession<'a> = dyn Fn(&SessionId) -> bool + Send + Sync + 'a;
 
 /// What [`SessionStore::replace`] did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -404,6 +421,10 @@ impl<T: SessionStore + ?Sized> SessionStore for Arc<T> {
 
     fn take_expired<'a>(&'a self, limit: usize) -> BoxFuture<'a, Result<Vec<(SessionId, Forgotten)>>> {
         (**self).take_expired(limit)
+    }
+
+    fn find<'a>(&'a self, is: &'a IsSession<'a>) -> BoxFuture<'a, Result<Option<SessionId>>> {
+        (**self).find(is)
     }
 }
 
@@ -778,6 +799,20 @@ impl SessionStore for MemorySessionStore {
             }
         }
         Box::pin(ready(Ok(taken)))
+    }
+
+    fn find<'a>(&'a self, is: &'a IsSession<'a>) -> BoxFuture<'a, Result<Option<SessionId>>> {
+        // The ids are copied, so that no request waits for the store while they are tried.
+        let ids = {
+            let now = Instant::now();
+            let kept = self.lock();
+            let mut ids = kept.sessions.living(now);
+            if let Some(disk) = &kept.disk {
+                ids.extend(disk.living(now));
+            }
+            ids
+        };
+        Box::pin(ready(Ok(ids.into_iter().find(|id| is(id)))))
     }
 }
 
@@ -1840,6 +1875,13 @@ impl SessionCell {
         session.unstarted = false;
         (session.brought() || self.keeps_new)
             .then(|| SessionKey(crate::app::security::session_key(&self.secret, session.id())))
+    }
+
+    /// The session's key, as [`key`](Self::key) gives it, for code that may hold a guard of the session: an error while it
+    /// lives (#1876).
+    pub(crate) fn key_beside_guards(&self) -> Result<Option<SessionKey>> {
+        drop(self.borrow()?);
+        Ok(self.key())
     }
 
     /// The key of the page `instance` of the session (#13).

@@ -299,7 +299,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bails::session::{Forgotten, Replaced, SessionStore};
+use bails::session::{Forgotten, IsSession, Replaced, SessionStore};
 use bails::state::{
     InstanceId, RENDER_SLOTS, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
     StoredState,
@@ -384,6 +384,9 @@ const SESSION_ID_LEN: usize = 64;
 
 /// How many ids of sessions it took as expired a store keeps until the sessions' `take_expired` takes them (#181).
 const FORGOTTEN_KEPT: usize = 10_000;
+
+/// How many ids of sessions are read at once, as one is looked for by its key.
+const LISTED: i64 = 1000;
 
 /// How much a [`DatabaseStore`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1342,6 +1345,29 @@ impl<D: Dialect> SessionStore for DatabaseSessionStore<D> {
             Ok(taken.into_iter().map(|id| (id, Forgotten::Expired)).collect())
         })
     }
+
+    fn find<'a>(&'a self, is: &'a IsSession<'a>) -> BoxFuture<'a, bails::Result<Option<SessionId>>> {
+        Box::pin(async move {
+            let now = now_millis();
+            let mut after = String::new();
+            loop {
+                let ids = D::Database::fetch_texts(
+                    &self.store.pool,
+                    &self.store.statements.list_sessions,
+                    vec![Value::Text(after), Value::Int(now), Value::Int(LISTED)],
+                )
+                .await
+                .map_err(|error| Error::internal("the database store cannot list the sessions", error))?;
+                let Some(last) = ids.last().cloned() else {
+                    return Ok(None);
+                };
+                after = last;
+                if let Some(found) = ids.into_iter().map(SessionId::new).find(|id| is(id)) {
+                    return Ok(Some(found));
+                }
+            }
+        })
+    }
 }
 
 /// The statements of a store, for its tables, with the parameters as its dialect writes them.
@@ -1365,6 +1391,7 @@ struct Statements {
     take_expired_sessions: SessionTaking,
     take_expired_session: String,
     take_session: String,
+    list_sessions: String,
     spend: Spending,
     read_render: String,
     keep_state: String,
@@ -1430,6 +1457,9 @@ impl Statements {
             )),
             take_session: numbered::<D>(&format!(
                 "DELETE FROM {sessions} WHERE session_id = ? AND expires_at > ?"
+            )),
+            list_sessions: numbered::<D>(&format!(
+                "SELECT session_id FROM {sessions} WHERE session_id > ? AND expires_at > ? ORDER BY session_id LIMIT ?"
             )),
             spend: match D::spend(renders, table) {
                 Spending::Returning(spend) => Spending::Returning(numbered::<D>(&spend)),
