@@ -123,6 +123,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Bails Widgets**: `Crud::permits_record` says of each record whether it may be edited or deleted (#1834), as an
   administrator's or the user's own: its row has no such action, and the panel asks again, of the record as it is
   stored, before it writes. `permits` says it of all of them.
+- **Bails Widgets**: the columns of an `AntiliaTable`, so of a `Crud`, that opened without rows grow for those that come
+  (#1832), as the first record added or a pushed one; their cells were cut, and «Delete» was out of sight, until the page
+  loaded again.
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
