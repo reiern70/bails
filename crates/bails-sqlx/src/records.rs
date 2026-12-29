@@ -221,7 +221,7 @@ pub trait RecordsDialect: Dialect {
     fn period(column: &str, period: Period) -> String;
 
     /// The first moment of the period of the date or moment of `column`, where the database groups many rows by it sooner
-    /// than by the text of [`period`](Self::period), which gives its text too (#1821): see [`grouped`].
+    /// than by the text of [`period`](Self::period), which gives its text too (#1821).
     fn period_start(column: &str, period: Period) -> Option<String> {
         let _ = (column, period);
         None
