@@ -136,6 +136,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `impl Component<S>` does not tell enough.
 - `Label::optional` shows a value that may be missing (#1853): `Label::optional(|s: &Setting| s.updated.clone())`,
   nothing for `None`.
+- **Bails Widgets**: the label of `ButtonOptions`, the title of a `CollapsiblePanel`, and the title of a `Chart` and the
+  labels of its `Point`s take a `Text`, in the page's language, as well as a string (#1854). To do: `ButtonOptions::label`
+  and `Point::label` hold a `MessageText`, made with `.into()` and read with `.plain()`, and `ButtonOptions` is no longer
+  `Eq`.
 - `EventContext::focus_path` finds a row of a `ListView` by its path, as `board:rows:7` (#1856); its element needs a
   `tabindex` to take the focus.
 

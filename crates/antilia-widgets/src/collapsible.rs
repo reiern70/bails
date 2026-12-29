@@ -3,6 +3,7 @@
 use std::fmt;
 
 use bails::component::{child_ids_of, child_of, for_each_child_of};
+use bails::components::LabelValue;
 use bails::{
     BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Model,
     RenderContext, Result, WithChildren,
@@ -34,7 +35,8 @@ pub struct CollapsiblePanel<S, L, M, C = ()> {
 }
 
 impl<S, L, M> CollapsiblePanel<S, L, M> {
-    /// A panel expanded as the `bool` `expanded` reaches says, its title as `title` reads it from the page state.
+    /// A panel expanded as the `bool` `expanded` reaches says, its title as `title` reads it from the page state: what a
+    /// [`Label`](bails::Label) shows, as a string or a [`Text`](bails::Text) in the page's language (#1854).
     pub fn new(expanded: L, title: M) -> Self {
         Self {
             expanded,
@@ -123,7 +125,8 @@ impl<S, L, M, C> Component<S> for CollapsiblePanel<S, L, M, C>
 where
     S: Send + Sync,
     L: Lens<S, Target = bool>,
-    M: Model<S, Value = String>,
+    M: Model<S>,
+    M::Value: LabelValue,
     C: Children<S>,
 {
     fn deaf() -> bool {
@@ -161,6 +164,7 @@ where
             ));
         };
         let expanded = self.expanded.get(state).copied().unwrap_or_default();
+        let title = self.title.get(state).into_label(cx)?;
         let look = Look::around(cx);
         cx.append_attribute("class", &look.classes(&[Part::COLLAPSIBLE_FRAME]), " ");
         let remembered = self.remember && cx.is_enabled();
@@ -184,7 +188,7 @@ where
         out.attribute("id", &format!("{id}-title"));
         out.attribute("class", &look.classes(&[Part::COLLAPSIBLE_TITLE]));
         out.markup(">");
-        out.text(&self.title.get(state));
+        out.text(&title);
         out.markup("</summary><div");
         out.attribute("class", &look.classes(&[Part::COLLAPSIBLE_BODY]));
         out.markup(">");
