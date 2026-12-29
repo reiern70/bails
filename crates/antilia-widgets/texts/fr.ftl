@@ -96,7 +96,7 @@ antilia-datepicker-too-early = { $label } doit être le { $min } ou après.
 antilia-datepicker-too-late = { $label } doit être le { $max } ou avant.
 antilia-timefield-too-early = { $label } doit être { $min } ou après.
 antilia-timefield-too-late = { $label } doit être { $max } ou avant.
-antilia-datepicker-twice = { $label } : { $time } a lieu deux fois dans le fuseau { $zone } au changement d’heure ; choisissez une autre heure.
+antilia-datepicker-twice = { $label } : { $time } a lieu deux fois dans le fuseau { $zone } au changement d’heure ; choisissez laquelle des deux, ou une autre heure.
 antilia-datepicker-never = { $label } : { $time } n’existe pas dans le fuseau { $zone } au changement d’heure ; choisissez une autre heure.
 
 ## The auto-complete and the chips (#64).

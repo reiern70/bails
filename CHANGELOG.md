@@ -24,6 +24,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   form sent a choice nobody had made and `required` never refused it.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
+- **Bails Widgets**: a `ZonedDatePicker` keeps the moment there was when its form is saved with the same time, of the two
+  a time has as the clocks go back (#1842); it was refused, or moved an hour back with `earlier_when_twice`. It shows
+  both, with their offsets, for the user to choose, once it holds such a time or has refused it.
 
 ## 0.2.0 (2026-12-26)
 
