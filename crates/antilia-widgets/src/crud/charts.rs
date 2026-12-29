@@ -376,6 +376,7 @@ where
         let groups = Arc::clone(&self.groups);
         let grouping = Arc::clone(state);
         let kind = Arc::clone(state);
+        let counted = Arc::clone(state);
         let narrow = Arc::clone(&self.narrow);
         let more = Arc::clone(&self.groups);
         let chart = Chart::new(move |state_: &T| {
@@ -401,6 +402,12 @@ where
                 .and_then(|crud| crud.charted.grouping.as_ref())
                 .is_some_and(|grouping| grouping.by_period().is_some());
             if by_period { ChartKind::Line } else { ChartKind::Bars }
+        })
+        .whole(move |state_: &T| {
+            counted
+                .get(state_)
+                .and_then(|crud| crud.charted.grouping.as_ref())
+                .is_none_or(|grouping| *grouping.measured() == Measure::Count)
         })
         .on_click(move |state_: &mut T, key: &str, cx: &mut EventContext<'_>| narrow(state_, key, cx));
         let charted = Container::new(charts_view::Charted {

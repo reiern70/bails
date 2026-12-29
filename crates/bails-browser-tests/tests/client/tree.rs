@@ -171,6 +171,46 @@ impl Page for GardenPage {
     }
 }
 
+#[template("tree_several_page.html")]
+struct SeveralView;
+
+/// The two trees, whose nodes are selected several at once (#1886).
+struct SeveralPage;
+
+impl Page for SeveralPage {
+    type Params = ();
+    type State = Garden;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Garden> {
+        Ok(Garden {
+            taxa: TreeState::expanded(["plants", "animals"]),
+            json: TreeState::expanded(["plants", "animals"]),
+            ..Garden::default()
+        })
+    }
+
+    fn build(_garden: &Garden) -> Box<dyn Component<Garden>> {
+        Box::new(SeveralView {
+            taxa: Tree::new(lens!(Garden => taxa), Taxa)
+                .select_branches()
+                .multiple()
+                .on_select(|garden: &mut Garden, _: &Taxon, cx| {
+                    garden.chosen = garden.taxa.selection().collect::<Vec<_>>().join(" ");
+                    cx.add(&CHOSEN_HANDLE);
+                }),
+            json: Tree::new(lens!(Garden => json), Taxa)
+                .json()
+                .select_branches()
+                .multiple()
+                .on_select(|garden: &mut Garden, _: &Taxon, cx| {
+                    garden.chosen = garden.json.selection().collect::<Vec<_>>().join(" ");
+                    cx.add(&CHOSEN_HANDLE);
+                }),
+            chosen: Label::new(|garden: &Garden| garden.chosen.clone()).handle(CHOSEN_HANDLE),
+        })
+    }
+}
+
 const HEIGHT: u32 = 160;
 
 const TEXTS: &str = "
@@ -189,6 +229,7 @@ async fn serve_under(headers: SecurityHeaders) -> Server {
         .expect("the texts read");
     let app = App::builder()
         .mount::<GardenPage>("/garden")
+        .mount::<SeveralPage>("/several")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
@@ -542,4 +583,68 @@ async fn own_icons_drawn(server: Server) -> (Server, Browser, Tab) {
     tab.press("ArrowLeft").await;
     tab.wait_for(&drawn("book")).await;
     (server, browser, tab)
+}
+
+/// Waits until the tree `id` shows the nodes `keys` selected, and the server kept them.
+async fn selected(tab: &Tab, id: &str, keys: &str) {
+    let mut kept: Vec<&str> = keys.split(' ').collect();
+    kept.sort_unstable();
+    tab.wait_for(&format!(
+        "[...document.querySelectorAll('#bails-{id} li[aria-selected=true]')].map((item) => item.dataset.key).join(' ') \
+         === '{keys}' && {CHOSEN} === '{}'",
+        kept.join(" ")
+    ))
+    .await;
+}
+
+/// Clicks the node `key` of the tree `id` with the key `with` down.
+async fn click_with(tab: &Tab, id: &str, key: &str, with: &str) {
+    tab.run(&format!(
+        "document.querySelector('#bails-{id} li[data-key={key}] > .antilia-tree-row .antilia-tree-content')\
+         .dispatchEvent(new MouseEvent('click', {{ bubbles: true, cancelable: true, {with}: true }}))"
+    ))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn several_nodes_are_selected_with_ctrl_and_shift_and_the_keys() {
+    let server = serve().await;
+    let browser = Browser::launch().await;
+    for id in ["taxa", "json"] {
+        let tab = browser.open(&server.url("/several")).await;
+        ready(&tab).await;
+        tab.click(&format!("#bails-{id} li[data-key=flowers] .antilia-tree-content"))
+            .await;
+        selected(&tab, id, "flowers").await;
+        click_with(&tab, id, "cat", "ctrlKey").await;
+        selected(&tab, id, "flowers cat").await;
+        click_with(&tab, id, "ferns", "shiftKey").await;
+        selected(&tab, id, "ferns animals cat").await;
+        click_with(&tab, id, "animals", "metaKey").await;
+        selected(&tab, id, "ferns cat").await;
+        focused(&tab, "animals").await;
+
+        tab.press("Enter").await;
+        selected(&tab, id, "animals").await;
+        tab.press_shifted("ArrowUp").await;
+        selected(&tab, id, "ferns animals").await;
+        focused(&tab, "ferns").await;
+        tab.press(" ").await;
+        selected(&tab, id, "animals").await;
+
+        // A branch opened later has its nodes in the range, and in a JSON tree is marked by what the tree keeps.
+        tab.press("Home").await;
+        focused(&tab, "plants").await;
+        tab.press("ArrowDown").await;
+        tab.press("ArrowRight").await;
+        tab.wait_for(&format!("{} === 'plants,flowers,rose,ferns,animals,cat'", shown(id)))
+            .await;
+        click_with(&tab, id, "rose", "ctrlKey").await;
+        selected(&tab, id, "rose animals").await;
+        click_with(&tab, id, "plants", "shiftKey").await;
+        selected(&tab, id, "plants flowers rose").await;
+    }
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
 }

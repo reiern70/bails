@@ -296,6 +296,7 @@ pub mod throttle;
 pub mod time_field;
 pub mod tree;
 pub mod tree_grid;
+pub mod tree_source;
 pub mod zoned_date_picker;
 
 use std::fmt;
@@ -359,6 +360,7 @@ pub use throttle::{SlowdownChanged, ThrottleButton, ThrottlePanel, ThrottleState
 pub use time_field::TimeField;
 pub use tree::{Tree, TreeState};
 pub use tree_grid::{TreeGrid, TreeGridState, TreeIcons, TreeProvider};
+pub use tree_source::{LoadedTree, TreeSource};
 pub use wizard::Wizard;
 pub use zoned_date_picker::{Instant, ZonedDatePicker};
 
