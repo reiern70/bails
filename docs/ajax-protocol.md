@@ -284,6 +284,10 @@ the browser download without leaving the page (#179). The names are constants in
     The server keeps each that fits, in the session, and leaves the others out (`bails::client_info`).
   - `download-failed`, which the client sends itself when a download failed (see [Downloads](#downloads)): `status`,
     the status of the download's answer, `0` for none, and `text`, the failure's text.
+  - `keydown`, `keyup` and `keypress` (#1857): `bails-key`, the key as `KeyboardEvent.key` names it, and
+    `bails-modifiers`, those of `ctrl`, `shift`, `alt` and `meta` held with it, in that order, separated by spaces, empty
+    for none. The server reads a key of at most 32 bytes, `EventContext::key()`. An event a script fires with
+    `Bails.fire` brings none.
   - an event an element took through its child selector (#186): `bails-child`, the child's `id`, after its own fields.
   - an element's parameters (#186): those of its `ep`, then those of the functions of its `dep`, after the event's own
     fields and before `bails-child`, in order.

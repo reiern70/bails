@@ -202,6 +202,52 @@ impl Event {
     }
 }
 
+/// A key pressed or let go, and the modifiers held with it (#1857), which [`EventContext::key`] gives. It shows as
+/// `Ctrl+Shift+K`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct KeyPress<'r> {
+    /// The key as the browser names it, `KeyboardEvent.key`: what it types, `k`, `K` with Shift, or its name, `Enter`,
+    /// `Escape`, `ArrowUp`, `Control`.
+    pub key: &'r str,
+    /// Whether Ctrl was held.
+    pub ctrl: bool,
+    /// Whether Shift was held.
+    pub shift: bool,
+    /// Whether Alt, Option on a Mac, was held.
+    pub alt: bool,
+    /// Whether Command on a Mac, or the Windows key, was held.
+    pub meta: bool,
+}
+
+impl KeyPress<'_> {
+    /// Whether the key is itself a modifier, as Ctrl pressed before the key it goes with.
+    pub fn is_modifier(&self) -> bool {
+        matches!(self.key, "Control" | "Shift" | "Alt" | "AltGraph" | "Meta")
+    }
+}
+
+impl fmt::Display for KeyPress<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (held, name, key) in [
+            (self.ctrl, "Ctrl", "Control"),
+            (self.alt, "Alt", "Alt"),
+            (self.shift, "Shift", "Shift"),
+            (self.meta, "Meta", "Meta"),
+        ] {
+            if held && self.key != key {
+                write!(f, "{name}+")?;
+            }
+        }
+        match self.key {
+            " " => f.write_str("Space"),
+            "Control" => f.write_str("Ctrl"),
+            key if key.chars().count() == 1 => write!(f, "{}", key.to_uppercase()),
+            key => f.write_str(key),
+        }
+    }
+}
+
 /// Refuses `name` when it is Bails' own, which no handler reads as a call's parameter (#186).
 fn own_param(name: &str) -> Result<()> {
     if crate::ajax::is_reserved_param(name) {
@@ -778,6 +824,49 @@ impl<'r> EventContext<'r> {
     /// [`with_markup_id`](crate::ComponentExt::with_markup_id) (#140).
     pub fn child(&self) -> Option<&'r str> {
         self.event.form().get(crate::ajax::CHILD_FIELD)
+    }
+
+    /// The key of a `keydown`, `keyup` or `keypress`, with the modifiers held (#1857). `None` for another event, for one
+    /// a script fired, and without the client.
+    ///
+    /// ```
+    /// use bails::{Component, ComponentExt, EventContext, TextField, lens};
+    ///
+    /// struct Shortcut {
+    ///     keys: String,
+    /// }
+    ///
+    /// fn field() -> impl Component<Shortcut> {
+    ///     TextField::new(lens!(Shortcut => keys)).on("keydown", |shortcut: &mut Shortcut, cx: &mut EventContext<'_>| {
+    ///         if let Some(pressed) = cx.key().filter(|pressed| !pressed.is_modifier()) {
+    ///             // «Ctrl+Shift+K»
+    ///             shortcut.keys = pressed.to_string();
+    ///             cx.add_self();
+    ///         }
+    ///     })
+    /// }
+    /// # field();
+    /// ```
+    ///
+    /// Every key pressed sends a call; [`AjaxAttributes`](crate::ajax::AjaxAttributes) throttle them, and keep the
+    /// browser from its own answer to the key. It comes from the browser, which could send any: take it as the user's
+    /// input. A key longer than [`KEY_LIMIT`](crate::ajax::KEY_LIMIT) bytes or with control characters is none. A test
+    /// sends the fields [`KEY_FIELD`](crate::ajax::KEY_FIELD) and [`MODIFIERS_FIELD`](crate::ajax::MODIFIERS_FIELD).
+    pub fn key(&self) -> Option<KeyPress<'r>> {
+        let form = self.event.form();
+        let key = form.get(crate::ajax::KEY_FIELD)?;
+        if key.is_empty() || key.len() > crate::ajax::KEY_LIMIT || key.chars().any(char::is_control) {
+            return None;
+        }
+        let held = form.get(crate::ajax::MODIFIERS_FIELD).unwrap_or_default();
+        let held = |name: &str| held.split(' ').any(|held| held == name);
+        Some(KeyPress {
+            key,
+            ctrl: held("ctrl"),
+            shift: held("shift"),
+            alt: held("alt"),
+            meta: held("meta"),
+        })
     }
 
     /// The id of the element that had the focus when the browser sent the call, as Wicket's

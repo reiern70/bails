@@ -140,6 +140,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   labels of its `Point`s take a `Text`, in the page's language, as well as a string (#1854). To do: `ButtonOptions::label`
   and `Point::label` hold a `MessageText`, made with `.into()` and read with `.plain()`, and `ButtonOptions` is no longer
   `Eq`.
+- `EventContext::key` reads the key of a `keydown`, a `keyup` or a `keypress`, and whether Ctrl, Shift, Alt and Meta were
+  held (#1857), for a field that takes a shortcut; it shows as `Ctrl+Shift+K`.
 - `EventContext::focus_path` finds a row of a `ListView` by its path, as `board:rows:7` (#1856); its element needs a
   `tabindex` to take the focus.
 
