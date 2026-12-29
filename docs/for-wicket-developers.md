@@ -2036,7 +2036,8 @@ language in a test. A handler that keeps a `Text` in the state, rather than the 
 page shows it in its own. What somebody else reads, as an email, takes its reader's language, not that of the request
 that causes it: `Texts::text_in(&language, key, &args)`, of `cx.texts()` in a handler and of `app.texts()` in a task, as
 `Localizer.getString` with a locale (#1868). Fluent's plurals and selectors, in the texts themselves, replace `ChoiceFormat`.
-`Texts::check`, in a test, finds the keys one language has and another lacks. The texts of a directory are read again in
+`Texts::check`, in a test, finds the keys one language has and another lacks, and the arguments a text takes in one
+language and not in another (#1871). The texts of a directory are read again in
 development when a file changes, and in any mode with `App::reload_texts` ([above](#development-mode)). Where a Wicket
 page writes `<html lang>` itself, from `getLocale()`, Bails writes it on a page whose `<html>` has none: the request's
 language, and `dir="rtl"` for one written right to left (#252). How a `.properties` file becomes a `.ftl` one is in

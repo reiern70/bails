@@ -246,6 +246,19 @@ async fn texts_read_again_without_waiting_keep_what_the_database_gave() {
     assert_eq!(listed(&app.shared_texts().current()), ["texts_edited title = Theaters"]);
 }
 
+#[tokio::test]
+async fn a_change_with_an_argument_the_page_does_not_give_is_refused() {
+    let database = Database::default();
+    let app = app(&database).await;
+    database.put("title", "Rooms of { $owner }");
+    let error = app.shared_texts().reload().await.unwrap_err().to_string();
+    assert!(
+        error.contains("texts_edited.html:3:14: the text `title` in en takes `owner`"),
+        "{error}"
+    );
+    assert_eq!(heading(&mut Tester::new(app)).await, "Rooms");
+}
+
 #[tokio::test(start_paused = true)]
 async fn of_two_reads_at_once_the_last_to_start_stays() {
     let database = Database::default();

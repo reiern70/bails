@@ -359,6 +359,10 @@ impl Texts {
     /// be found without the page it sits in: in the template's own bundle, after the path from the template's root
     /// or alone, then in the bundles of the layouts it extends (#36), or in the application's bundle. The texts of
     /// its `<bails:head>`s are the template's component's.
+    ///
+    /// Each text takes the same arguments in every language (#1871): `{ $owner }` in one alone is an error, as is an
+    /// argument of a text a template uses, which gives none. A language that has no use for one names it
+    /// in a selector whose only variant is the default one.
     pub fn check(&self) -> Result<()> {
         self.problems().into_result("")
     }
@@ -371,12 +375,14 @@ impl Texts {
         }
         let no_keys = BTreeSet::new();
         let mut different = Vec::new();
+        let mut uneven = Vec::new();
         for name in names {
             let all: BTreeSet<&String> = self
                 .languages
                 .iter()
                 .flat_map(|bundles| bundles.keys(name, &no_keys))
                 .collect();
+            uneven.extend(all.iter().filter_map(|key| self.uneven(name, key)));
             for bundles in &self.languages {
                 let own = bundles.keys(name, &no_keys);
                 let missing: Vec<String> = all
@@ -385,19 +391,16 @@ impl Texts {
                     .map(|key| format!("`{key}`"))
                     .collect();
                 if !missing.is_empty() {
-                    let bundle = match name {
-                        None => "the application's texts".to_owned(),
-                        Some(name) => format!("the texts of `{name}`"),
-                    };
                     different.push(format!(
-                        "{} lacks, of {bundle}: {}",
+                        "{} lacks, of {}: {}",
                         bundles.language,
+                        texts_of(name),
                         missing.join(", ")
                     ));
                 }
             }
         }
-        let (missing, misplaced) = self.missing(
+        let (missing, misplaced, unfilled) = self.missing(
             inventory::iter::<private::TemplateTexts>
                 .into_iter()
                 .map(|texts| texts.0),
@@ -406,18 +409,72 @@ impl Texts {
             different,
             missing,
             misplaced,
+            uneven,
+            unfilled,
             choices: self.missing_choices(inventory::iter::<private::ChoiceTexts>.into_iter()),
             code: self.missing_code(inventory::iter::<private::CodeText>.into_iter()),
         }
     }
 
-    /// The texts `templates` use that some language lacks, and those that do not place the children of their messages
-    /// (#263), one line each, by template and in the order of each template.
-    fn missing(&self, templates: impl Iterator<Item = &'static Markup>) -> (Vec<String>, Vec<String>) {
+    /// What is wrong with the text `key` of the template `name`, or of the application, when it takes an argument in one
+    /// language that it does not take in another (#1871): the code gives the same ones in every language, so the one
+    /// more is most often a misspelled one, whose text fails to render.
+    fn uneven(&self, name: Option<&str>, key: &str) -> Option<String> {
+        let taken: Vec<(&Language, BTreeSet<&str>)> = self
+            .languages
+            .iter()
+            .filter_map(|bundles| {
+                let bundle = bundles.bundle(name).filter(|bundle| bundle.keys.contains(key))?;
+                Some((&bundles.language, bundle.args(key)))
+            })
+            .collect();
+        let all: BTreeSet<&str> = taken.iter().flat_map(|(_, args)| args).copied().collect();
+        let uneven: Vec<String> = all
+            .into_iter()
+            .filter_map(|arg| {
+                let (with, without): (Vec<_>, Vec<_>) = taken.iter().partition(|(_, args)| args.contains(arg));
+                let named = |languages: Vec<&(&Language, _)>| {
+                    let names: Vec<String> = languages.iter().map(|(language, _)| language.to_string()).collect();
+                    names.join(", ")
+                };
+                (!without.is_empty()).then(|| format!("`{arg}` in {} and not in {}", named(with), named(without)))
+            })
+            .collect();
+        (!uneven.is_empty()).then(|| format!("`{key}`, of {}, takes {}", texts_of(name), uneven.join(", ")))
+    }
+
+    /// The languages in which the text of `message`, the first of `candidates` found, takes arguments, which a template
+    /// does not give (#1871): one line each.
+    fn unfilled(&self, message: &Message, candidates: &[(Option<&str>, String)]) -> Vec<String> {
+        let mut lines = Vec::new();
+        for bundles in &self.languages {
+            let args = candidates.iter().find_map(|(template, key)| {
+                let bundle = bundles.bundle(*template)?;
+                bundle.keys.contains(key).then(|| bundle.args(key))
+            });
+            let args: Vec<String> = args.iter().flatten().map(|arg| format!("`{arg}`")).collect();
+            if !args.is_empty() {
+                lines.push(format!(
+                    "{}: the text `{}` in {} takes {}",
+                    message.location(),
+                    message.key(),
+                    bundles.language,
+                    args.join(", ")
+                ));
+            }
+        }
+        lines
+    }
+
+    /// The texts `templates` use that some language lacks, those that do not place the children of their messages
+    /// (#263), and those that take arguments a template does not give, one line each, by template and in the order of
+    /// each template.
+    fn missing(&self, templates: impl Iterator<Item = &'static Markup>) -> (Vec<String>, Vec<String>, Vec<String>) {
         let mut templates: Vec<&'static Markup> = templates.collect();
         templates.sort_by_key(|markup| markup.location());
         let mut found = Vec::new();
         let mut misplaced = Vec::new();
+        let mut unfilled = Vec::new();
         for markup in templates {
             let bundles = bundles_of(markup);
             let mut uses = Vec::new();
@@ -433,11 +490,14 @@ impl Texts {
                     candidates.push((Some(name), key.to_owned()));
                 }
                 candidates.push((None, key.to_owned()));
-                if !message.parts().is_empty() {
-                    for line in self.misplaced(message, &candidates) {
-                        if !misplaced.contains(&line) {
-                            misplaced.push(line);
-                        }
+                let (lines, wrong) = if message.parts().is_empty() {
+                    (self.unfilled(message, &candidates), &mut unfilled)
+                } else {
+                    (self.misplaced(message, &candidates), &mut misplaced)
+                };
+                for line in lines {
+                    if !wrong.contains(&line) {
+                        wrong.push(line);
                     }
                 }
                 let no_keys = BTreeSet::new();
@@ -476,7 +536,7 @@ impl Texts {
                 }
             }
         }
-        (found, misplaced)
+        (found, misplaced, unfilled)
     }
 
     /// The texts of `declared` choices (#264) that some language has neither in the application's bundle nor, under the
@@ -540,10 +600,7 @@ impl Texts {
         let mut lines = Vec::new();
         for bundles in &self.languages {
             let text = candidates.iter().find_map(|(template, key)| {
-                let bundle = match template {
-                    Some(name) => bundles.templates.get(*name)?,
-                    None => &bundles.application,
-                };
+                let bundle = bundles.bundle(*template)?;
                 bundle.format(key, Some(&args), &bundles.language).transpose()
             });
             let problem = match text {
@@ -635,11 +692,7 @@ impl Texts {
         let order = requested.into_iter().chain((requested != Some(0)).then_some(0));
         for bundles in order.filter_map(|index| self.languages.get(index)) {
             for (template, key) in &candidates {
-                let bundle = match template {
-                    Some(name) => bundles.templates.get(*name),
-                    None => Some(&bundles.application),
-                };
-                let Some(bundle) = bundle.filter(|bundle| bundle.keys.contains(key)) else {
+                let Some(bundle) = bundles.bundle(*template).filter(|bundle| bundle.keys.contains(key)) else {
                     continue;
                 };
                 let filled = match args.filter(|args| args.has_texts()) {
@@ -767,6 +820,10 @@ pub(crate) struct Problems {
     missing: Vec<String>,
     /// The texts that do not place the children of their messages (#263).
     misplaced: Vec<String>,
+    /// The texts that take an argument in one language and not in another (#1871).
+    uneven: Vec<String>,
+    /// The texts the templates use that take arguments (#1871).
+    unfilled: Vec<String>,
     /// The texts of the choices declared with `choice_texts!` that are missing (#264).
     choices: Vec<String>,
     /// The texts named with `text_key!` that are missing (#1708).
@@ -776,32 +833,18 @@ pub(crate) struct Problems {
 impl Problems {
     /// The problems of these that `before` did not have.
     pub(crate) fn since(self, before: &Problems) -> Problems {
+        let new = |mut lines: Vec<String>, before: &[String]| {
+            lines.retain(|line| !before.contains(line));
+            lines
+        };
         Problems {
-            different: self
-                .different
-                .into_iter()
-                .filter(|line| !before.different.contains(line))
-                .collect(),
-            missing: self
-                .missing
-                .into_iter()
-                .filter(|line| !before.missing.contains(line))
-                .collect(),
-            misplaced: self
-                .misplaced
-                .into_iter()
-                .filter(|line| !before.misplaced.contains(line))
-                .collect(),
-            choices: self
-                .choices
-                .into_iter()
-                .filter(|line| !before.choices.contains(line))
-                .collect(),
-            code: self
-                .code
-                .into_iter()
-                .filter(|line| !before.code.contains(line))
-                .collect(),
+            different: new(self.different, &before.different),
+            missing: new(self.missing, &before.missing),
+            misplaced: new(self.misplaced, &before.misplaced),
+            uneven: new(self.uneven, &before.uneven),
+            unfilled: new(self.unfilled, &before.unfilled),
+            choices: new(self.choices, &before.choices),
+            code: new(self.code, &before.code),
         }
     }
 
@@ -827,6 +870,18 @@ impl Problems {
                 self.misplaced.join("\n")
             ));
         }
+        if !self.uneven.is_empty() {
+            report.push(format!(
+                "the languages' texts take different arguments:\n{}",
+                self.uneven.join("\n")
+            ));
+        }
+        if !self.unfilled.is_empty() {
+            report.push(format!(
+                "the templates use texts that take arguments, which only code gives:\n{}",
+                self.unfilled.join("\n")
+            ));
+        }
         if !self.choices.is_empty() {
             report.push(format!("the choices' texts are missing:\n{}", self.choices.join("\n")));
         }
@@ -844,14 +899,27 @@ impl Problems {
     }
 }
 
+/// The texts of the application, or of the template `name`, as a problem names them.
+fn texts_of(name: Option<&str>) -> String {
+    match name {
+        None => "the application's texts".to_owned(),
+        Some(name) => format!("the texts of `{name}`"),
+    }
+}
+
 impl Bundles {
+    /// The application's bundle (`None`), or the template `name`'s.
+    fn bundle(&self, name: Option<&str>) -> Option<&Bundle> {
+        match name {
+            None => Some(&self.application),
+            Some(name) => self.templates.get(name),
+        }
+    }
+
     /// The keys of the application's bundle (`None`) or of the template `name`'s; `none` when there is no such
     /// bundle.
     fn keys<'a>(&'a self, name: Option<&str>, none: &'a BTreeSet<String>) -> &'a BTreeSet<String> {
-        match name {
-            None => &self.application.keys,
-            Some(name) => self.templates.get(name).map_or(none, |bundle| &bundle.keys),
-        }
+        self.bundle(name).map_or(none, |bundle| &bundle.keys)
     }
 }
 
@@ -2619,7 +2687,9 @@ title = La dirección de { -brand }
             texts.is_first_miss(&lang("en"), &format!("made-{made}"));
         }
         assert_eq!(texts.shown_missing.lock().unwrap().len(), MISSING_LOGGED);
-        let again = Arc::clone(texts.recipe.as_ref().unwrap()).read(Loaded::default()).unwrap();
+        let again = Arc::clone(texts.recipe.as_ref().unwrap())
+            .read(Loaded::default())
+            .unwrap();
         assert_eq!(text(&again, "en", "hint", None).unwrap(), "hint", "read again");
     }
 
@@ -2966,6 +3036,55 @@ title = La dirección de { -brand }
              `order`, `intro` in `order`, `intro` in the application's texts"
         );
         assert!(texts.missing([&NOTHING].into_iter()).0.is_empty());
+    }
+
+    #[test]
+    fn the_check_finds_an_argument_a_language_or_a_template_does_not_give() {
+        let texts = |en: &str, es: &str| {
+            Texts::builder()
+                .add("en", en)
+                .add("es", es)
+                .add_template("order", "en", "intro = Fill it in\nhint = A name")
+                .add_template("order", "es", "intro = Llénelo\nhint = Un nombre")
+                .default_language("en")
+                .build()
+                .unwrap()
+        };
+        let uneven = |en: &str, es: &str| texts(en, es).problems().uneven;
+        assert_eq!(
+            uneven(
+                "title = Rooms of { $owner }\nmail = { $a }\n    .hint = { $b } { $c }",
+                "title = Salas\nmail = { $a }\n    .hint = { $c } { $d }",
+            ),
+            [
+                "`mail.hint`, of the application's texts, takes `b` in en and not in es, `d` in es and not in en",
+                "`title`, of the application's texts, takes `owner` in en and not in es",
+            ]
+        );
+        // In another order, in a selector or a function, or in one that says it has no use for it.
+        assert_eq!(
+            uneven(
+                "title = { $a } { NUMBER($b) }",
+                "title =\n    { $b ->\n        [one] { $a }\n       *[other] x\n    }"
+            ),
+            [""; 0]
+        );
+        assert_eq!(
+            uneven("title = { $a }", "title =\n    { $a ->\n       *[other] x\n    }"),
+            [""; 0]
+        );
+        // One that a language lacks is told once, as lacking.
+        assert_eq!(uneven("title = { $a }", "other = x"), [""; 0]);
+
+        // The template gives none, whatever the languages agree on.
+        let both = texts("title = Rooms of { $owner }", "title = Salas de { $owner }");
+        assert_eq!(
+            both.missing([&ORDER].into_iter()).2,
+            [
+                "templates/order.html:1:5: the text `title` in en takes `owner`",
+                "templates/order.html:1:5: the text `title` in es takes `owner`",
+            ]
+        );
     }
 
     /// The texts of #244's tests: numbers and dates in four languages.
