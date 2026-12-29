@@ -66,11 +66,11 @@ impl Page for AgendaPage {
     }
 }
 
-/// Marks as `window.found` the link or event whose text ends with `text`, for [`Tab::click`] to find as `#found`.
+/// Marks as `window.found` the link or event whose text starts with `text`, for [`Tab::click`] to find as `#found`.
 async fn mark(tab: &Tab, text: &str) {
     tab.run(&format!(
         "document.getElementById('found')?.removeAttribute('id'); \
-         [...document.querySelectorAll('.antilia-event-calendar a')].find((a) => a.textContent.endsWith('{text}')).id = 'found'"
+         [...document.querySelectorAll('.antilia-event-calendar a')].find((a) => a.textContent.startsWith('{text}')).id = 'found'"
     ))
     .await;
 }
@@ -80,7 +80,7 @@ async fn place(tab: &Tab, title: &str) -> [f64; 4] {
     tab.eval(&format!(
         "(() => {{ \
             const event = [...document.querySelectorAll('.antilia-event-calendar-lanes > li')] \
-                .find((li) => li.textContent.endsWith('{title}')); \
+                .find((li) => li.textContent.startsWith('{title}')); \
             const [box, lanes] = [event, event.parentElement].map((element) => element.getBoundingClientRect()); \
             const hour = document.querySelector('.antilia-event-calendar-scale div').getBoundingClientRect().height; \
             return [(box.left - lanes.left) / lanes.width * 100, (box.top - lanes.top) / hour, \

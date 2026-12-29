@@ -473,7 +473,8 @@ impl Shown<'_> {
         }
     }
 
-    fn write_event(&self, event: &CalendarEvent, day: NaiveDate, cx: &mut RenderContext<'_>) {
+    /// Writes `event` as `day` shows it: at its hours, its title and then when it is; in a list, its start first.
+    fn write_event(&self, event: &CalendarEvent, day: NaiveDate, at_hours: bool, cx: &mut RenderContext<'_>) {
         let sent = event
             .key
             .as_ref()
@@ -484,7 +485,7 @@ impl Shown<'_> {
             None => "antilia-event-calendar-event".to_owned(),
         };
         let time = event.minutes_on(day).filter(|_| !event.fills(day)).map(|(from, to)| {
-            if from == to {
+            if from == to || !at_hours {
                 self.time(from)
             } else {
                 format!("{} – {}", self.time(from), self.time(to))
@@ -495,12 +496,18 @@ impl Shown<'_> {
             ..Linked::default()
         }
         .write(cx, sent.as_deref(), |out| {
+            if at_hours {
+                out.text(&event.title);
+                out.markup(" ");
+            }
             if let Some(time) = time {
                 out.markup("<span class=\"antilia-event-calendar-time\">");
                 out.text(&time);
                 out.markup("</span> ");
             }
-            out.text(&event.title);
+            if !at_hours {
+                out.text(&event.title);
+            }
         });
     }
 
@@ -517,7 +524,7 @@ impl Shown<'_> {
         cx.out().markup("<ul class=\"antilia-event-calendar-list\">");
         for event in events {
             cx.out().markup("<li>");
-            self.write_event(event, day, cx);
+            self.write_event(event, day, false, cx);
             cx.out().markup("</li>");
         }
         cx.out().markup("</ul>");
@@ -650,7 +657,7 @@ impl Shown<'_> {
                 cx.out().markup("<li");
                 cx.out().attribute("class", &place.classes());
                 cx.out().markup(">");
-                self.write_event(event, day, cx);
+                self.write_event(event, day, true, cx);
                 cx.out().markup("</li>");
             }
             cx.out().markup("</ul></td>");

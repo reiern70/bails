@@ -127,6 +127,10 @@
 	white-space: nowrap;
 }
 
+.antilia-event-calendar-hours .antilia-event-calendar-time {
+	display: block;
+}
+
 a.antilia-event-calendar-event:hover {
 	text-decoration: underline;
 }

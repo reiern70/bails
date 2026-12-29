@@ -143,13 +143,13 @@ async fn a_month_shows_its_weeks_and_the_first_events_of_each_day() {
     assert!(busy.starts_with(" antilia-event-calendar--today\""), "{busy}");
     assert!(busy.contains("aria-label=\"Tuesday, December 29, 2026\""), "{busy}");
     assert!(busy.contains(">Holidays</span>"), "no link without a key: {busy}");
-    assert!(busy.contains("09:00 – 10:00</span> Standup</a>"), "{busy}");
+    assert!(busy.contains("09:00</span> Standup</a>"), "{busy}");
     assert!(busy.contains("Review &lt;b&gt;</a>"), "{busy}");
     assert!(!busy.contains("Lunch"), "{busy}");
     assert!(busy.contains(">2 more</a>"), "{busy}");
-    // A night is on both of its days, by the hours of each.
-    assert!(cell(&html, "30").contains("22:00 – 00:00</span> Flight"), "{html}");
-    assert!(cell(&html, "31").contains("00:00 – 06:00</span> Flight"), "{html}");
+    // A night is on both of its days, from the start of each.
+    assert!(cell(&html, "30").contains("22:00</span> Flight"), "{html}");
+    assert!(cell(&html, "31").contains("00:00</span> Flight"), "{html}");
     assert!(!html.contains("Far away") && !html.contains("style="), "{html}");
 }
 
@@ -169,6 +169,14 @@ async fn a_week_puts_each_event_at_its_hour_and_those_of_the_same_time_side_by_s
     }
     // From the flight's landing to its take-off, past the hours it shows at least.
     assert_eq!(html.matches("antilia-from-0 antilia-hours-24").count(), 7, "{html}");
+    assert!(
+        html.contains("Flight <span class=\"antilia-event-calendar-time\">22:00 – 00:00</span>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("Flight <span class=\"antilia-event-calendar-time\">00:00 – 06:00</span>"),
+        "{html}"
+    );
     assert!(html.contains("<th scope=\"row\">All day</th>"), "{html}");
     assert!(html.contains("class=\"antilia-event-calendar-event team\""), "{html}");
     assert!(html.contains("aria-current=\"true\">Week</a>"), "{html}");
