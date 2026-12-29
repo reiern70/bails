@@ -1801,6 +1801,8 @@ pub(crate) struct SessionCell {
     keeps_new: bool,
     /// The cookies the request's handlers set, which its answer gets (#239).
     cookies: crate::cookie::AnswerCookies,
+    /// The rows the request's providers counted (#1822).
+    counts: crate::data::Counts,
     /// The status and the headers the request's page gives its answer (#1122).
     page_answer: crate::page_answer::PageAnswer,
     /// What the answer does with the sign-in's cookie (#1127).
@@ -1810,12 +1812,18 @@ pub(crate) struct SessionCell {
 }
 
 impl SessionCell {
+    /// The rows the request's providers counted.
+    pub(crate) fn counts(&self) -> &crate::data::Counts {
+        &self.counts
+    }
+
     pub(crate) fn new(session: RequestSession) -> Self {
         Self {
             session: Mutex::new(session),
             secret: [0; 32],
             keeps_new: false,
             cookies: crate::cookie::AnswerCookies::default(),
+            counts: crate::data::Counts::default(),
             page_answer: Default::default(),
             sign_in: SignInCell::default(),
             read: AtomicBool::new(false),

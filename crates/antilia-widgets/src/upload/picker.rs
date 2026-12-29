@@ -156,13 +156,13 @@ pub(crate) struct Drawn<'a> {
 
 impl Drawn<'_> {
     /// Sets the wrapper's attributes the module reads: the design, the limits, the language and the classes of states.
-    pub(crate) fn wrapper(&self, cx: &mut RenderContext<'_>, limits: &dyn FileControl) {
+    pub(crate) fn wrapper<S>(&self, cx: &mut RenderContext<'_>, limits: &dyn FileControl<S>, state: &S) {
         cx.set_attribute("id", self.id);
         cx.set_attribute(PICKER_ATTRIBUTE, self.design.name());
-        if let Some(bytes) = limits.total_max_size() {
+        if let Some(bytes) = limits.total_max_size(state) {
             cx.set_attribute("data-max-size", &bytes.to_string());
         }
-        if let Some(bytes) = limits.file_max_size() {
+        if let Some(bytes) = limits.file_max_size(state) {
             cx.set_attribute("data-file-max-size", &bytes.to_string());
         }
         if let Some(count) = limits.file_count_max().filter(|_| self.multiple) {
@@ -439,7 +439,7 @@ impl<S, F> FilePicker<S, F> {
 impl<S, F> Component<S> for FilePicker<S, F>
 where
     S: Send + Sync,
-    F: Component<S> + FileControl,
+    F: Component<S> + FileControl<S>,
 {
     fn deaf() -> bool {
         <F as Component<S>>::deaf()
@@ -492,7 +492,7 @@ where
             multiple: self.field.takes_several(),
             enabled: cx.is_enabled(),
         };
-        drawn.wrapper(cx, &self.field);
+        drawn.wrapper(cx, &self.field, state);
         if self.on_chosen.is_some() && cx.is_enabled() {
             let url = cx.event_url(CHOSEN_EVENT);
             cx.set_attribute(format!("{}{CHOSEN_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);

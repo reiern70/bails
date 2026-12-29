@@ -466,11 +466,14 @@ where
             time,
             set_type: kind.is_none().then_some("date"),
             zone: None,
+            twice: None,
             validated: self.validated(time),
         };
-        render_picker(markup, cx, &options, &picked, || {
-            self.lens.read(state, T::to_input).unwrap_or_default()
-        })
+        let value = match cx.input() {
+            Some(input) => input.first().cloned(),
+            None => self.lens.read(state, T::to_input),
+        };
+        render_picker(markup, cx, &options, &picked, value.unwrap_or_default())
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -484,23 +487,32 @@ where
 }
 
 /// What a date picker is, besides its options: whether it is required, picks a time, the type the server writes on a
-/// template's `<input>` that has none, the zone shown next to its time, and the first and last dates its validators take.
+/// template's `<input>` that has none, the zone shown next to its time, the two moments of a time the zone's clocks go
+/// through twice, and the first and last dates its validators take.
 pub(crate) struct Picked {
     pub(crate) required: bool,
     pub(crate) time: bool,
     pub(crate) set_type: Option<&'static str>,
     pub(crate) zone: Option<String>,
+    pub(crate) twice: Option<Twice>,
     pub(crate) validated: (Option<Moment>, Option<Moment>),
 }
 
-/// Renders the date picker of `markup`'s `<input>` with `options`, its value the input sent, or else `value`'s, the
+/// A time a zone's clocks go through twice, as they change: the two moments, each the ISO text the form sends with the
+/// offset, the offset, and whether it is chosen.
+pub(crate) struct Twice {
+    pub(crate) moment: Moment,
+    pub(crate) offsets: [(String, bool); 2],
+}
+
+/// Renders the date picker of `markup`'s `<input>` with `options`, holding `value`: the input sent, or else the
 /// state's as ISO text.
 pub(crate) fn render_picker(
     markup: &Markup,
     cx: &mut RenderContext<'_>,
     options: &DatePickerOptions,
     picked: &Picked,
-    value: impl FnOnce() -> String,
+    value: String,
 ) -> Result<()> {
     let name = input::control_name(cx, markup)?;
     let read_only = cx.take_presence(markup, "readonly");
@@ -521,10 +533,6 @@ pub(crate) fn render_picker(
             options,
         )?
     };
-    let value = match cx.input() {
-        Some(input) => input.first().cloned().unwrap_or_default(),
-        None => value(),
-    };
     let shown = Moment::parse(&value, time).map_or_else(|| value.clone(), |moment| calendar.format(&moment, time));
     let drawing = Drawing {
         name,
@@ -539,6 +547,7 @@ pub(crate) fn render_picker(
         step: options.minute_step.unwrap_or(1).clamp(1, 59),
         language,
         zone: picked.zone.as_deref(),
+        twice: picked.twice.as_ref(),
         options,
         calendar: &calendar,
     };
@@ -670,6 +679,8 @@ struct Drawing<'a> {
     language: String,
     /// The zone shown next to the time of a zoned date picker.
     zone: Option<&'a str>,
+    /// The two moments of its time, when the zone's clocks go through it twice.
+    twice: Option<&'a Twice>,
     options: &'a DatePickerOptions,
     calendar: &'a Calendar,
 }
@@ -804,9 +815,35 @@ impl Drawn<'_> {
             out.text(zone);
             out.markup("</span>");
         }
+        if let Some(twice) = self.drawing.twice {
+            self.twice(&mut out, twice);
+        }
         self.popup(&mut out);
         self.parts(&mut out);
         out.into_string()
+    }
+
+    /// The two moments of a time the zone's clocks go through twice, as radio buttons of the `<input>`'s name.
+    fn twice(&self, out: &mut HtmlWriter, twice: &Twice) {
+        out.markup("<span class=\"antilia-datepicker-twice\" role=\"radiogroup\"");
+        out.attribute("aria-labelledby", &format!("{}-zone", self.id));
+        out.markup(">");
+        let shown = self.drawing.calendar.format(&twice.moment, true);
+        for (offset, chosen) in &twice.offsets {
+            out.markup("<label><input type=\"radio\"");
+            out.attribute("name", &self.drawing.name);
+            out.attribute("value", &format!("{}{offset}", twice.moment.iso(true)));
+            if *chosen {
+                out.markup(" checked");
+            }
+            if !self.enabled || self.drawing.read_only {
+                out.markup(" disabled");
+            }
+            out.markup("> ");
+            out.text(&format!("{shown} (UTC{offset})"));
+            out.markup("</label>");
+        }
+        out.markup("</span>");
     }
 
     /// Opens the element `name` with the classes of the parts `parts` in the look.

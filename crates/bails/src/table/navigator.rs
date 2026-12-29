@@ -158,6 +158,7 @@ where
         if let Some(table) = self.state.get_mut(state) {
             table.set_page(page);
         }
+        cx.page_context().rows_unchanged();
         let target = ancestor(cx.path(), self.above + up);
         cx.add_path(target);
     }

@@ -5,4 +5,6 @@
 .antilia-datepicker-zoned{display:inline-flex;align-items:center;gap:.4em}
 .antilia-datepicker-zoned>.antilia-datepicker-field{flex:1}
 .antilia-datepicker-zone{flex:none;font-size:.9em;opacity:.75;white-space:nowrap}
+.antilia-datepicker-zoned:has(>.antilia-datepicker-twice){flex-wrap:wrap}
+.antilia-datepicker-twice{display:flex;flex-basis:100%;flex-direction:column;font-size:.9em}
 @media (scripting:none){.antilia-timefield>.antilia-datepicker-clock{display:none}.antilia-datepicker-zoned>input.antilia-datepicker-native{flex:1;width:auto}}

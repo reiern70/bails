@@ -332,7 +332,7 @@ async fn a_time_the_clocks_skip_is_refused_and_one_they_go_through_twice_is_refu
         "messages",
         &[
             "starts: 10/31/2027, 02:30 AM happens twice in the time zone Europe/Madrid, as the clocks change; \
-             choose another time.",
+             choose which of the two, or another time.",
         ],
     );
     tester.assert_text("starts-shown", "2027-01-05T08:15:00+00:00");
@@ -349,4 +349,91 @@ async fn a_time_the_clocks_skip_is_refused_and_one_they_go_through_twice_is_refu
         .assert_text("starts-shown", "")
         .assert_text("ends-shown", "2027-10-31T00:30:00+00:00")
         .assert_value("form:ends", "2027-10-31T02:30");
+}
+
+#[tokio::test]
+async fn a_time_the_clocks_go_through_twice_offers_both_moments_and_keeps_the_one_there_was() {
+    let mut tester = times("en").await;
+    let starts = written(&tester, "form:starts");
+    assert!(!starts.contains("antilia-datepicker-twice"), "{starts}");
+
+    // Refused, the picker shows both, with neither chosen.
+    tester
+        .form("form")
+        .fill("starts", "2027-10-31T02:30")
+        .submit_with("save")
+        .await;
+    let starts = written(&tester, "form:starts");
+    for part in [
+        r#"value="2027-10-31T02:30" class="antilia-datepicker-native"#,
+        concat!(
+            r#"<span class="antilia-datepicker-twice" role="radiogroup" "#,
+            r#"aria-labelledby="bails-form:starts-control-zone">"#,
+            r#"<label><input type="radio" name="starts" value="2027-10-31T02:30+02:00"> "#,
+            r#"10/31/2027, 02:30 AM (UTC+02:00)</label>"#,
+            r#"<label><input type="radio" name="starts" value="2027-10-31T02:30+01:00"> "#,
+            r#"10/31/2027, 02:30 AM (UTC+01:00)</label></span>"#,
+        ),
+    ] {
+        assert!(starts.contains(part), "{part} in {starts}");
+    }
+
+    // The later of the two.
+    tester
+        .form("form")
+        .select("starts", "2027-10-31T02:30+01:00")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_feedback("messages", &["Saved."])
+        .assert_text("starts-shown", "2027-10-31T01:30:00+00:00");
+    let starts = written(&tester, "form:starts");
+    assert!(
+        starts.contains(r#"value="2027-10-31T02:30+01:00" checked=""> "#),
+        "{starts}"
+    );
+
+    // Sent again with nothing changed, or the time alone, it is the same moment.
+    tester.form("form").submit_with("save").await;
+    tester.assert_text("starts-shown", "2027-10-31T01:30:00+00:00");
+
+    // The choice of another time is not this one's.
+    tester
+        .form("form")
+        .fill("starts", "2027-10-31T02:45")
+        .submit_with("save")
+        .await;
+    tester.assert_text("starts-shown", "2027-10-31T01:30:00+00:00");
+    assert!(tester.html().contains("02:45 AM happens twice"));
+    tester
+        .form("form")
+        .fill("starts", "2027-10-31T03:30")
+        .submit_with("save")
+        .await;
+    tester.assert_text("starts-shown", "2027-10-31T02:30:00+00:00");
+
+    // Taking the earlier, the picker still keeps the later one the user chose.
+    tester
+        .form("form")
+        .fill("ends", "2027-10-31T02:30")
+        .submit_with("save")
+        .await;
+    tester
+        .form("form")
+        .select("ends", "2027-10-31T02:30+01:00")
+        .submit_with("save")
+        .await;
+    tester.assert_text("ends-shown", "2027-10-31T01:30:00+00:00");
+
+    // An offset that is neither of the two is no time.
+    tester
+        .form("form")
+        .fill("ends", "2027-10-31T02:30+05:00")
+        .submit_with("save")
+        .await;
+    tester.assert_feedback(
+        "messages",
+        &["ends must be a date and a time, such as 2026-12-31T14:30."],
+    );
+    tester.assert_text("ends-shown", "2027-10-31T01:30:00+00:00");
 }

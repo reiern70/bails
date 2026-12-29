@@ -21,8 +21,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bails::data::Constraint;
+use bails::data::filter::Filters;
 use bails::data::group::Period;
+use bails::data::{Constraint, DataProvider};
+use bails::{Answer, App, Mode, Resource, ResourceContext};
 use bails_sqlx::records::{
     AuditEntry, CompositeKey, Condition, Filtered, Join, NotAKey, PLACE, SqlCrud, SqlList, Table, TableRecord, Values,
     audit_log_table,
@@ -872,6 +874,64 @@ async fn the_rows_of_a_view_of_sqlite_are_keyed_by_a_column() {
         .expect("the lines are there");
     let lines: SqlList<Sqlite, list::Line> = SqlList::new(pool, list::table("keyed_log")).keyed_by("line_id");
     list::check_keyed(Arc::new(list::Listed(lines))).await;
+}
+
+/// Counts the lines of a pool, adds one, says that the rows did not change, and counts them again (#1822).
+struct Counts;
+
+impl Resource for Counts {
+    type Params = ();
+
+    async fn respond(_: (), cx: &ResourceContext<'_>) -> bails::Result<Answer> {
+        let pool = cx.extension::<sqlx::SqlitePool>().expect("the test adds the pool");
+        let all: SqlList<Sqlite, list::Line> = SqlList::new(pool.clone(), list::table("import_log"));
+        let others: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), Table::new("import_log").without_version());
+        let kept = others
+            .clone()
+            .scope_where(|_| Ok(Some(Condition::new("level = ?").bind("info"))));
+        let cx = cx.page_context();
+        let (none, a) = (Filters::new(), Filters::new().with_text("a"));
+        let mut counts = Vec::new();
+        for unchanged in [false, false, true] {
+            if unchanged {
+                cx.rows_unchanged();
+            }
+            counts.push([
+                all.clone().count(&none, &cx).await?,
+                others.count(&none, &cx).await?,
+                kept.count(&none, &cx).await?,
+            ]);
+            sqlx::query("INSERT INTO import_log (line, level) VALUES ('a', 'info')")
+                .execute(pool)
+                .await
+                .or_failed()?;
+        }
+        // A filter that was not counted before is counted.
+        let searched = all.count(&a, &cx).await?;
+        Answer::json(&(counts, searched))
+    }
+}
+
+#[tokio::test]
+async fn the_rows_are_counted_again_until_the_request_says_they_are_unchanged() {
+    let pool = memory(list::LOG).await;
+    sqlx::query(list::LINES)
+        .execute(&pool)
+        .await
+        .expect("the lines are there");
+    let app = App::builder()
+        .mount_resource::<Counts>("/counts")
+        .mode(Mode::Development)
+        .build();
+    let fetched = bails_test::Tester::new(app)
+        .with_extension(pool)
+        .fetch::<Counts>(())
+        .await;
+    assert_eq!(fetched.status(), StatusCode::OK, "{}", fetched.text());
+    assert_eq!(
+        fetched.json::<serde_json::Value>(),
+        json!([[[4, 4, 2], [5, 5, 3], [5, 5, 3]], 5])
+    );
 }
 
 /// A record that is another owner's by the time its row goes stays, though it was in the scope before the hook.

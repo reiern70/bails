@@ -37,6 +37,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - `bails-sqlx`: on PostgreSQL, the groups by a month or a year no longer sort all the rows on disk (#1821).
 - `bails-sqlx`: `SqlList::keyed_by("order_id")` keys the rows of a view by a column of whole numbers that tells them
   apart, in place of their number, so a sort or a search no longer numbers millions of rows first (#1820).
+- An event that changes no rows has them counted once in place of twice (#1822): the next page, a page by its number, the
+  rows a page and the opening of a record, where no handler of the application's runs. The providers of `bails-sqlx` do
+  so by themselves; one of your own counts through `PageContext::counted`, and `PageContext::rows_unchanged` says it of
+  a handler of your own.
 - **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
   them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
   form sent a choice nobody had made and `required` never refused it.
@@ -62,6 +66,17 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   a layout, with examples (#1867); the error of `PageContext::text` for a text it does not find names it.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
+- **Bails Widgets**: a `ZonedDatePicker` keeps the moment there was when its form is saved with the same time, of the two
+  a time has as the clocks go back (#1842); it was refused, or moved an hour back with `earlier_when_twice`. It shows
+  both, with their offsets, for the user to choose, once it holds such a time or has refused it.
+- `EventContext::message_for` takes a component's `Handle` too, `cx.message_for(&PASSWORD, Level::Error, "…")`, or its
+  path as a text (#1844), where it took a `ComponentPath` alone. To do: nothing, unless its first argument was made by
+  `.into()` or `.parse()`, whose type the compiler now has to be told.
+- `FileField::max_size_of`, `FilesField::max_size_of` and `FilesField::max_total_of` read a limit from the page's state,
+  such as a setting an administrator changes (#1845). To do, for a file field of your own that a `FilePicker` draws:
+  implement `FileControl<S>`, whose `file_max_size` and `total_max_size` take the state, in place of `FileControl`.
+- `TextChoices::text_key` is public: the key of a choice's text, for a label or a message outside the field, of the
+  choices `choice_texts!` declares (#1846).
 - **Bails Widgets**: a `Chart` draws a pie, `ChartKind::Pie`, with a legend of each part's value and share; `whole` says
   that its values are whole numbers, so its axis has no halves, as that of a `Crud`'s counts now; and `show_values`
   writes each value on its bar or point (#1885). To do: a `match` on `ChartKind` takes its new variant.

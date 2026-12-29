@@ -68,7 +68,14 @@ impl FileInput {
         }
     }
 
-    fn render(&self, markup: &Markup, multiple: bool, what: &str, cx: &mut RenderContext<'_>) -> Result<()> {
+    fn render(
+        &self,
+        markup: &Markup,
+        limits: &FileLimits,
+        multiple: bool,
+        what: &str,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
         expect_element(markup, &["input"], what)?;
         if let Some(kind) = markup.element().and_then(|element| element.attribute("type"))
             && !kind.eq_ignore_ascii_case("file")
@@ -82,7 +89,7 @@ impl FileInput {
             ));
         }
         let name = control_name(cx, markup)?;
-        let control = cx.file_control_name(&name, &self.limits);
+        let control = cx.file_control_name(&name, limits);
         cx.set_attribute("type", "file");
         cx.set_bails_attribute("name", &control);
         cx.remove_attribute("value");
@@ -91,7 +98,7 @@ impl FileInput {
         } else {
             cx.remove_attribute("multiple");
         }
-        let types = self.limits.types();
+        let types = limits.types();
         if let Some(accept) = &self.accept {
             cx.set_attribute("accept", accept);
         } else if !types.is_empty() {
@@ -104,15 +111,19 @@ impl FileInput {
         Ok(())
     }
 
-    /// The files `input` names, the ids Bails gave the files the request brought for the field, checked against the
-    /// field's limits once more; an error for an id that names none, as one made up.
-    fn files(&self, input: &[String], cx: &PageContext<'_>) -> std::result::Result<Vec<UploadedFile>, ValidationError> {
+    /// The files `input` names, the ids Bails gave the files the request brought for the field, checked against
+    /// `limits`, the field's, once more; an error for an id that names none, as one made up.
+    fn files(
+        &self,
+        input: &[String],
+        limits: &FileLimits,
+        cx: &PageContext<'_>,
+    ) -> std::result::Result<Vec<UploadedFile>, ValidationError> {
         let files = input
             .iter()
             .filter(|id| !id.is_empty())
             .map(|id| cx.uploaded_file(id).ok_or_else(|| ValidationError::new(keys::GRANT)))
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        let limits = &self.limits;
         if let Some(most) = limits.max_files
             && files.len() > most as usize
         {
@@ -142,20 +153,73 @@ impl FileInput {
     }
 }
 
+/// The largest sizes a file field reads from the page's state (#1845), a `S`: what [`FileField::max_size_of`],
+/// [`FilesField::max_size_of`] and [`FilesField::max_total_of`] were given.
+pub struct LimitsOf<S> {
+    max_size: Option<LimitOf<S>>,
+    max_total: Option<LimitOf<S>>,
+}
+
+type LimitOf<S> = Box<dyn Fn(&S) -> u64 + Send + Sync>;
+
+impl<S> From<()> for LimitsOf<S> {
+    fn from((): ()) -> Self {
+        Self {
+            max_size: None,
+            max_total: None,
+        }
+    }
+}
+
+/// What a file field's limits are for a state: `()` for those it was built with, or [`LimitsOf`] it.
+#[doc(hidden)]
+pub trait ReadLimits<S>: Send + Sync {
+    /// The largest file and the largest files together, each in place of the field's own when there is one.
+    fn read(&self, state: &S) -> (Option<u64>, Option<u64>);
+}
+
+impl<S> ReadLimits<S> for () {
+    fn read(&self, _state: &S) -> (Option<u64>, Option<u64>) {
+        (None, None)
+    }
+}
+
+impl<S> ReadLimits<S> for LimitsOf<S> {
+    fn read(&self, state: &S) -> (Option<u64>, Option<u64>) {
+        let read = |limit: &Option<LimitOf<S>>| limit.as_ref().map(|limit| limit(state));
+        (read(&self.max_size), read(&self.max_total))
+    }
+}
+
+impl FileInput {
+    /// The field's limits, with those `of` reads from `state` in place of its own; 0 is no limit.
+    fn limits<S>(&self, of: &impl ReadLimits<S>, state: &S) -> FileLimits {
+        let (max_size, max_total) = of.read(state);
+        let mut limits = self.limits;
+        if let Some(bytes) = max_size {
+            limits.max_size = Some(bytes).filter(|bytes| *bytes > 0);
+        }
+        if let Some(bytes) = max_total {
+            limits.max_total = Some(bytes).filter(|bytes| *bytes > 0);
+        }
+        limits
+    }
+}
+
 /// What a file field takes, which a picker in the browser checks before its files go, so a user hears at once of a
-/// file the server would refuse (#407): [`FileField`] and [`FilesField`] tell it.
-pub trait FileControl {
+/// file the server would refuse (#407): [`FileField`] and [`FilesField`] tell it, for a page whose state is a `S`.
+pub trait FileControl<S> {
     /// Whether the field takes several files.
     fn takes_several(&self) -> bool;
 
-    /// The most bytes a file may weigh, if limited.
-    fn file_max_size(&self) -> Option<u64>;
+    /// The most bytes a file may weigh, with the page's state `state`, if limited.
+    fn file_max_size(&self, state: &S) -> Option<u64>;
 
     /// The most files sent at once, if limited.
     fn file_count_max(&self) -> Option<usize>;
 
-    /// The most bytes the files may weigh together, if limited.
-    fn total_max_size(&self) -> Option<u64>;
+    /// The most bytes the files may weigh together, with the page's state `state`, if limited.
+    fn total_max_size(&self, state: &S) -> Option<u64>;
 
     /// The kinds of files the field takes, none for all.
     fn file_types(&self) -> Vec<FileType>;
@@ -197,9 +261,11 @@ impl FileInput {
 /// # fn of<C: bails::Component<Profile>>(_: C) {}
 /// # of(photo);
 /// ```
-pub struct FileField<L, K = Place> {
+pub struct FileField<L, K = Place, M = ()> {
     lens: L,
     input: FileInput,
+    /// The limits it reads from the state: `()`, none, or [`LimitsOf`] it.
+    of: M,
     validators: Vec<Box<dyn Validator<UploadedFile>>>,
     _kind: PhantomData<fn() -> K>,
 }
@@ -211,10 +277,13 @@ impl<L, K> FileField<L, K> {
             lens,
             _kind: PhantomData,
             input: FileInput::new(Some(1)),
+            of: (),
             validators: Vec::new(),
         }
     }
+}
 
+impl<L, K, M> FileField<L, K, M> {
     /// The same field, which must be sent a file: `required`.
     pub fn required(mut self) -> Self {
         self.input.required = true;
@@ -225,6 +294,32 @@ impl<L, K> FileField<L, K> {
     pub fn max_size(mut self, bytes: u64) -> Self {
         self.input.limits.max_size = Some(bytes).filter(|bytes| *bytes > 0);
         self
+    }
+
+    /// The same field, which takes a file of at most the bytes `limit` reads from the state (#1845), as a setting an
+    /// administrator changes: `.max_size_of(|state: &State| state.settings.largest_file)`. It wins over
+    /// [`max_size`](Self::max_size), and 0 is no limit. It is read as the field renders, for the browser and for what
+    /// refuses the bytes as they come, and again as the form takes its input.
+    pub fn max_size_of<S>(self, limit: impl Fn(&S) -> u64 + Send + Sync + 'static) -> FileField<L, K, LimitsOf<S>>
+    where
+        M: Into<LimitsOf<S>>,
+    {
+        let mut field = self.reading();
+        field.of.max_size = Some(Box::new(limit));
+        field
+    }
+
+    fn reading<S>(self) -> FileField<L, K, LimitsOf<S>>
+    where
+        M: Into<LimitsOf<S>>,
+    {
+        FileField {
+            lens: self.lens,
+            input: self.input,
+            of: self.of.into(),
+            validators: self.validators,
+            _kind: PhantomData,
+        }
     }
 
     /// The same field, which takes a file of the kinds `types` alone, as its bytes show them: `file-wrong-type`, with
@@ -250,8 +345,9 @@ impl<L, K> FileField<L, K> {
     }
 }
 
-impl<S, L, K> Component<S> for FileField<L, K>
+impl<S, L, K, M> Component<S> for FileField<L, K, M>
 where
+    M: ReadLimits<S>,
     L: Binding<S, K, Value = Option<UploadedFile>>,
 {
     fn deaf() -> bool {
@@ -278,8 +374,9 @@ where
         true
     }
 
-    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        self.input.render(markup, false, "a FileField", cx)
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let limits = self.input.limits(&self.of, state);
+        self.input.render(markup, &limits, false, "a FileField", cx)
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
@@ -291,8 +388,9 @@ where
     }
 }
 
-impl<S, L, K> Field<S> for FileField<L, K>
+impl<S, L, K, M> Field<S> for FileField<L, K, M>
 where
+    M: ReadLimits<S>,
     L: Binding<S, K, Value = Option<UploadedFile>>,
 {
     fn bound_to(&self, state: &S) -> Option<String> {
@@ -313,7 +411,8 @@ where
         state: &'a mut S,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        let result = self.input.files(input, cx).and_then(|files| {
+        let limits = self.input.limits(&self.of, state);
+        let result = self.input.files(input, &limits, cx).and_then(|files| {
             let file = files.into_iter().next();
             if let Some(file) = &file {
                 for validator in &self.validators {
@@ -351,9 +450,11 @@ where
 /// # fn of<C: bails::Component<Claim>>(_: C) {}
 /// # of(attachments);
 /// ```
-pub struct FilesField<L, K = Place> {
+pub struct FilesField<L, K = Place, M = ()> {
     lens: L,
     input: FileInput,
+    /// The limits it reads from the state: `()`, none, or [`LimitsOf`] it.
+    of: M,
     validators: Vec<Box<dyn Validator<[UploadedFile]>>>,
     _kind: PhantomData<fn() -> K>,
 }
@@ -365,10 +466,13 @@ impl<L, K> FilesField<L, K> {
             lens,
             _kind: PhantomData,
             input: FileInput::new(None),
+            of: (),
             validators: Vec::new(),
         }
     }
+}
 
+impl<L, K, M> FilesField<L, K, M> {
     /// The same field, which must be sent a file at least.
     pub fn required(mut self) -> Self {
         self.input.required = true;
@@ -381,6 +485,32 @@ impl<L, K> FilesField<L, K> {
         self
     }
 
+    /// The same field, which takes files of at most the bytes `limit` reads from the state each (#1845), as a setting an
+    /// administrator changes: `.max_size_of(|state: &State| state.settings.largest_file)`. It wins over
+    /// [`max_size`](Self::max_size), and 0 is no limit. It is read as the field renders, for the browser and for what
+    /// refuses the bytes as they come, and again as the form takes its input.
+    pub fn max_size_of<S>(self, limit: impl Fn(&S) -> u64 + Send + Sync + 'static) -> FilesField<L, K, LimitsOf<S>>
+    where
+        M: Into<LimitsOf<S>>,
+    {
+        let mut field = self.reading();
+        field.of.max_size = Some(Box::new(limit));
+        field
+    }
+
+    fn reading<S>(self) -> FilesField<L, K, LimitsOf<S>>
+    where
+        M: Into<LimitsOf<S>>,
+    {
+        FilesField {
+            lens: self.lens,
+            input: self.input,
+            of: self.of.into(),
+            validators: self.validators,
+            _kind: PhantomData,
+        }
+    }
+
     /// The same field, which takes at most `count` files: `too-many-files`, with `$count`.
     pub fn max_files(mut self, count: usize) -> Self {
         self.input.limits.max_files = Some(u32::try_from(count).unwrap_or(u32::MAX)).filter(|count| *count > 0);
@@ -391,6 +521,17 @@ impl<L, K> FilesField<L, K> {
     pub fn max_total(mut self, bytes: u64) -> Self {
         self.input.limits.max_total = Some(bytes).filter(|bytes| *bytes > 0);
         self
+    }
+
+    /// The same field, which takes files of at most the bytes `limit` reads from the state together (#1845), as
+    /// [`max_size_of`](Self::max_size_of): it wins over [`max_total`](Self::max_total), and 0 is no limit.
+    pub fn max_total_of<S>(self, limit: impl Fn(&S) -> u64 + Send + Sync + 'static) -> FilesField<L, K, LimitsOf<S>>
+    where
+        M: Into<LimitsOf<S>>,
+    {
+        let mut field = self.reading();
+        field.of.max_total = Some(Box::new(limit));
+        field
     }
 
     /// The same field, which takes files of the kinds `types` alone: see [`FileField::types`].
@@ -415,8 +556,9 @@ impl<L, K> FilesField<L, K> {
     }
 }
 
-impl<S, L, K> Component<S> for FilesField<L, K>
+impl<S, L, K, M> Component<S> for FilesField<L, K, M>
 where
+    M: ReadLimits<S>,
     L: Binding<S, K, Value = Vec<UploadedFile>>,
 {
     fn deaf() -> bool {
@@ -443,8 +585,9 @@ where
         true
     }
 
-    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        self.input.render(markup, true, "a FilesField", cx)
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let limits = self.input.limits(&self.of, state);
+        self.input.render(markup, &limits, true, "a FilesField", cx)
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
@@ -456,8 +599,9 @@ where
     }
 }
 
-impl<S, L, K> Field<S> for FilesField<L, K>
+impl<S, L, K, M> Field<S> for FilesField<L, K, M>
 where
+    M: ReadLimits<S>,
     L: Binding<S, K, Value = Vec<UploadedFile>>,
 {
     fn bound_to(&self, state: &S) -> Option<String> {
@@ -478,7 +622,8 @@ where
         state: &'a mut S,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        let result = self.input.files(input, cx).and_then(|files| {
+        let limits = self.input.limits(&self.of, state);
+        let result = self.input.files(input, &limits, cx).and_then(|files| {
             if !files.is_empty() {
                 for validator in &self.validators {
                     validator.validate_in(&files, cx)?;
@@ -491,21 +636,21 @@ where
     }
 }
 
-impl<L, K> FileControl for FileField<L, K> {
+impl<S, L, K, M: ReadLimits<S>> FileControl<S> for FileField<L, K, M> {
     fn takes_several(&self) -> bool {
         false
     }
 
-    fn file_max_size(&self) -> Option<u64> {
-        self.input.limits.max_size
+    fn file_max_size(&self, state: &S) -> Option<u64> {
+        self.input.limits(&self.of, state).max_size
     }
 
     fn file_count_max(&self) -> Option<usize> {
         Some(1)
     }
 
-    fn total_max_size(&self) -> Option<u64> {
-        self.input.limits.max_size
+    fn total_max_size(&self, state: &S) -> Option<u64> {
+        self.input.limits(&self.of, state).max_size
     }
 
     fn file_types(&self) -> Vec<FileType> {
@@ -513,21 +658,21 @@ impl<L, K> FileControl for FileField<L, K> {
     }
 }
 
-impl<L, K> FileControl for FilesField<L, K> {
+impl<S, L, K, M: ReadLimits<S>> FileControl<S> for FilesField<L, K, M> {
     fn takes_several(&self) -> bool {
         true
     }
 
-    fn file_max_size(&self) -> Option<u64> {
-        self.input.limits.max_size
+    fn file_max_size(&self, state: &S) -> Option<u64> {
+        self.input.limits(&self.of, state).max_size
     }
 
     fn file_count_max(&self) -> Option<usize> {
         self.input.count_max()
     }
 
-    fn total_max_size(&self) -> Option<u64> {
-        self.input.limits.max_total
+    fn total_max_size(&self, state: &S) -> Option<u64> {
+        self.input.limits(&self.of, state).max_total
     }
 
     fn file_types(&self) -> Vec<FileType> {
