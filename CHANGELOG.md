@@ -129,6 +129,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - The guide of the CRUD panel tells how the choices of a form's field come from the database without a copy in the record
   (#1837): a `Loader` loads them for the request that shows or takes them, `Dropdown::new(…, Load::new(Suppliers, …))`
   with `.loads(Suppliers)`.
+- **Bails Widgets**: a `Crud` that permits only `Write::Delete` needs no element and no component for the form's fields
+  (#1838).
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and

@@ -512,7 +512,8 @@ pub fn sold_stay<P: Records<Row = Product>>(panel: Crud<View, P>) -> Crud<View, 
 }
 ```
 
-The records a user may not even see are the scope's, above.
+The records a user may not even see are the scope's, above. A panel that permits only `Write::Delete` needs no element
+and no component for the form's fields.
 
 ## What the panel announces
 
