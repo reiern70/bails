@@ -1389,18 +1389,17 @@ async fn an_event_that_changed_nothing_saves_no_version_and_its_render_goes_on_t
 async fn an_ajax_event_that_changed_nothing_answers_with_the_version_it_came_from_and_a_new_render() {
     for kind in KINDS {
         let (browser, runs, lights) = app(kind, WAIT);
-        let (added, page) = added(&browser, 1).await;
+        let (_, page) = added(&browser, 1).await;
         let (state, saves) = (page.meta("bails-state"), lights.saves());
 
         let same = browser.fire_with(&page, &state, "same.click", true).await;
         let answer: serde_json::Value = serde_json::from_str(&same.body).expect("JSON");
         let next = answer["state"].as_str().expect("the events' state token");
-        let url = match answer["base"].as_str() {
-            // A long token comes once, in the state (#999).
-            Some(base) => format!("{base}?s={}", next.rsplit_once('~').unwrap().0),
-            None => answer["url"].as_str().expect("a URL").to_owned(),
-        };
-        assert_eq!(url, added.location(), "{kind:?}: {}", same.body);
+        assert!(
+            answer.get("url").is_none() && answer.get("base").is_none(),
+            "{kind:?}: the address bar stays: {}",
+            same.body
+        );
         assert_ne!(next, state, "{kind:?}: the answer's render is new");
         assert_eq!(
             without_renders(next),

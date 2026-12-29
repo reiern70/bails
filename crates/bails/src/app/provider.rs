@@ -226,6 +226,7 @@ impl Inner {
             resource: false,
             instance: None,
             unsaved: Mutex::new(None),
+            remade: Mutex::new(None),
             restarted: AtomicBool::new(false),
             detached: Mutex::new(None),
             tab: OnceLock::new(),
@@ -240,7 +241,7 @@ impl Inner {
         let url = exchange.page_url();
         let going = Mutex::new(None);
         let chosen = async {
-            let cx = PageContext::new(exchange, &self.routes, None).showing(Going {
+            let cx = PageContext::new(exchange, &self.routes, None, None).showing(Going {
                 to: &going,
                 page_url: &url,
                 base: exchange.base_path.as_ref(),

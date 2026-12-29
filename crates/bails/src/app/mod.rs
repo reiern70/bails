@@ -2774,6 +2774,8 @@ pub(crate) struct Exchange {
     /// The version the request spent a render for (#176), until it saves what its event made: should it fail before,
     /// the page as it was is saved as that version, marked as failed.
     unsaved: std::sync::Mutex<Option<renders::Unsaved>>,
+    /// The page without a session the request makes again from its URL (#1864).
+    remade: std::sync::Mutex<Option<stateless::Remade>>,
     /// Whether the state of its event's page was gone, so the event runs on the page started again (#1126).
     restarted: AtomicBool,
     /// The place for detached events the request holds, once its event was detached (#176).
@@ -2812,6 +2814,7 @@ impl Exchange {
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            remade: std::sync::Mutex::new(None),
             restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
@@ -2842,6 +2845,7 @@ impl Exchange {
             resource: false,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            remade: std::sync::Mutex::new(None),
             restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
@@ -3524,6 +3528,7 @@ impl Inner {
             resource,
             instance: None,
             unsaved: std::sync::Mutex::new(None),
+            remade: std::sync::Mutex::new(None),
             restarted: AtomicBool::new(false),
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
