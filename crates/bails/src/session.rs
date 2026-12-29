@@ -1035,6 +1035,8 @@ struct NextValue {
     found: bool,
     /// Whether a page of the request showed it, so it is not kept past it.
     shown: bool,
+    /// Whether the page's data was loaded with it (#1861), so the answer shows it when it renders the page.
+    read: bool,
 }
 
 /// A session as its store keeps it: its fields, each with the format it came in, are written and read by
@@ -1448,6 +1450,7 @@ impl RequestSession {
             value,
             found: false,
             shown: false,
+            read: false,
         });
         let over = self.next.len().saturating_sub(NEXT_PAGE_VALUES);
         if over > 0 {
@@ -1470,6 +1473,26 @@ impl RequestSession {
                 value.value.clone()
             })
             .collect()
+    }
+
+    /// The values kept under `key` for the next page the browser shows, oldest first, which the page's data is loaded
+    /// with (#1861): not kept past this request when its answer [renders](Self::renders) the page.
+    pub(crate) fn read_next_page(&mut self, key: &str) -> Vec<serde_json::Value> {
+        self.next
+            .iter_mut()
+            .filter(|value| value.key == key)
+            .map(|value| {
+                value.read = true;
+                value.value.clone()
+            })
+            .collect()
+    }
+
+    /// The answer renders the page, or components of it: it shows what the page's data was loaded with (#1861).
+    pub(crate) fn renders(&mut self) {
+        for value in &mut self.next {
+            value.shown |= value.read;
+        }
     }
 
     /// Keeps the values at `places` among those under `key` no longer than this request, which shows them.
@@ -2011,6 +2034,7 @@ impl Sessions {
                 value,
                 found: true,
                 shown: false,
+                read: false,
             })
             .collect();
         session.spent.clone_from(&record.spent);

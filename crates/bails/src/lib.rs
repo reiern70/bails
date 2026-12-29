@@ -277,7 +277,9 @@ pub use state::{
     StateStore, StateToken, StoredState, TabId,
 };
 pub use style::{InvalidName, Style, Variation};
-pub use text::{Arg, Args, Language, Text, TextSource, Texts, TextsBuilder};
+pub use text::{
+    Arg, Args, AsyncTextSource, Language, SharedTexts, SourceText, Text, TextEntry, TextSource, Texts, TextsBuilder,
+};
 pub use transformed::Transformed;
 pub use url_of::{SrcSet, UrlOf};
 pub use visit::{AnswerVisit, Visit, Visited, visit_children};
