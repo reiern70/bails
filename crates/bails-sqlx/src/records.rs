@@ -130,6 +130,11 @@
 //! of other rows. The database names the constraint; [`Table::constraint`] says which columns it is about, and
 //! [`Table::field`] the field of a column named otherwise.
 //!
+//! # Rows of other tables
+//!
+//! A record that holds rows of other tables, as a room its moderators, has them written in its own transaction by the
+//! hooks [`SqlCrud::after_save`] and [`SqlCrud::before_delete`], which the application writes with `sqlx`.
+//!
 //! # Labels of references
 //!
 //! A column that holds the key of a row of another table, as `customer_id`, is a [`Join`]: the records read the
@@ -214,6 +219,13 @@ pub trait RecordsDialect: Dialect {
 
     /// The period of the date or moment of `column`, as text: `YYYY-MM` or `YYYY`.
     fn period(column: &str, period: Period) -> String;
+
+    /// The first moment of the period of the date or moment of `column`, where the database groups many rows by it sooner
+    /// than by the text of [`period`](Self::period), which gives its text too (#1821).
+    fn period_start(column: &str, period: Period) -> Option<String> {
+        let _ = (column, period);
+        None
+    }
 
     /// The date or moment of `column`, whose numbers count them as `counted`, as [`day`](Self::day) compares it. Only
     /// SQLite holds a number in a column of dates.
@@ -440,6 +452,13 @@ impl RecordsDialect for crate::Postgres {
             Period::Month => format!("to_char({column}, 'YYYY-MM')"),
             Period::Year => format!("to_char({column}, 'YYYY')"),
         }
+    }
+
+    fn period_start(column: &str, period: Period) -> Option<String> {
+        Some(match period {
+            Period::Month => format!("date_trunc('month', {column})"),
+            Period::Year => format!("date_trunc('year', {column})"),
+        })
     }
 
     /// Wrong values, broken constraints, a view's `CHECK OPTION`, and what a trigger raises.
@@ -1921,6 +1940,67 @@ struct Audit {
 /// Who makes the changes of a request.
 type AuditUser = dyn Fn(&PageContext<'_>) -> Result<Option<String>> + Send + Sync;
 
+/// What the application writes with a record, in its transaction, after its row: see [`SqlCrud::after_save`].
+trait AfterSave<DB: Database, R>: Send + Sync {
+    fn run<'a>(
+        &'a self,
+        connection: &'a mut DB::Connection,
+        id: &'a <R as Identifiable>::Id,
+        record: &'a R,
+        cx: &'a PageContext<'a>,
+    ) -> BoxFuture<'a, Result<()>>
+    where
+        R: Identifiable;
+}
+
+impl<DB, R, F> AfterSave<DB, R> for F
+where
+    DB: Database,
+    R: Identifiable,
+    F: for<'a> Fn(&'a mut DB::Connection, &'a R::Id, &'a R, &'a PageContext<'a>) -> BoxFuture<'a, Result<()>>
+        + Send
+        + Sync,
+{
+    fn run<'a>(
+        &'a self,
+        connection: &'a mut DB::Connection,
+        id: &'a R::Id,
+        record: &'a R,
+        cx: &'a PageContext<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self(connection, id, record, cx)
+    }
+}
+
+/// What the application writes in a delete's transaction, before the record's row goes: see
+/// [`SqlCrud::before_delete`].
+trait BeforeDelete<DB: Database, R>: Send + Sync {
+    fn run<'a>(
+        &'a self,
+        connection: &'a mut DB::Connection,
+        id: &'a <R as Identifiable>::Id,
+        cx: &'a PageContext<'a>,
+    ) -> BoxFuture<'a, Result<()>>
+    where
+        R: Identifiable;
+}
+
+impl<DB, R, F> BeforeDelete<DB, R> for F
+where
+    DB: Database,
+    R: Identifiable,
+    F: for<'a> Fn(&'a mut DB::Connection, &'a R::Id, &'a PageContext<'a>) -> BoxFuture<'a, Result<()>> + Send + Sync,
+{
+    fn run<'a>(
+        &'a self,
+        connection: &'a mut DB::Connection,
+        id: &'a R::Id,
+        cx: &'a PageContext<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self(connection, id, cx)
+    }
+}
+
 /// A scope of [`SqlCrud`].
 enum Scope<DB: Database> {
     /// A column, its value for a request, and whether the records write it.
@@ -2024,6 +2104,8 @@ pub struct SqlCrud<D: Dialect, R, N = ()> {
     table: Arc<Table>,
     scopes: Arc<[Arc<Scope<D::Database>>]>,
     audit: Option<Arc<Audit>>,
+    after_save: Option<Arc<dyn AfterSave<D::Database, R>>>,
+    before_delete: Option<Arc<dyn BeforeDelete<D::Database, R>>>,
     /// The columns its list reads, once a page asked for them: see [`listed`].
     listed: Arc<OnceLock<String>>,
     record: PhantomData<fn() -> (R, N)>,
@@ -2036,6 +2118,8 @@ impl<D: Dialect, R, N> Clone for SqlCrud<D, R, N> {
             table: self.table.clone(),
             scopes: self.scopes.clone(),
             audit: self.audit.clone(),
+            after_save: self.after_save.clone(),
+            before_delete: self.before_delete.clone(),
             listed: self.listed.clone(),
             record: PhantomData,
         }
@@ -2076,6 +2160,8 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
             table: Arc::new(table),
             scopes: Arc::new([]),
             audit: None,
+            after_save: None,
+            before_delete: None,
             listed: Arc::default(),
             record: PhantomData,
         }
@@ -2103,6 +2189,95 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
         self
     }
 
+    /// The same records, whose saves run `hook` in the transaction of the record, after its row is written (#1830), with
+    /// the record's id, the one the database gave a new record among them: it writes the rows of other tables that the
+    /// record holds, as the moderators of a room. In place of a hook they had.
+    ///
+    /// ```
+    /// # #[cfg(feature = "sqlite")]
+    /// # mod example {
+    /// # use bails::data::Identifiable;
+    /// # struct Room { id: i64, moderators: Vec<i64> }
+    /// # impl Identifiable for Room { type Id = i64; fn id(&self) -> Option<i64> { Some(self.id) } }
+    /// use bails_sqlx::records::SqlCrud;
+    /// use bails_sqlx::{SqlResultExt, sqlx};
+    ///
+    /// # fn with_moderators(rooms: SqlCrud<bails_sqlx::Sqlite, Room>) -> SqlCrud<bails_sqlx::Sqlite, Room> {
+    /// rooms
+    ///     .after_save(|connection, id, room: &Room, _cx| {
+    ///         Box::pin(async move {
+    ///             sqlx::query("DELETE FROM moderator WHERE room_id = ?")
+    ///                 .bind(id)
+    ///                 .execute(&mut *connection)
+    ///                 .await
+    ///                 .or_failed()?;
+    ///             for user in &room.moderators {
+    ///                 sqlx::query("INSERT INTO moderator (room_id, user_id) VALUES (?, ?)")
+    ///                     .bind(id)
+    ///                     .bind(user)
+    ///                     .execute(&mut *connection)
+    ///                     .await
+    ///                     .or_failed()?;
+    ///             }
+    ///             Ok(())
+    ///         })
+    ///     })
+    ///     .before_delete(|connection, id, _cx| {
+    ///         Box::pin(async move {
+    ///             sqlx::query("DELETE FROM moderator WHERE room_id = ?")
+    ///                 .bind(id)
+    ///                 .execute(connection)
+    ///                 .await
+    ///                 .or_failed()?;
+    ///             Ok(())
+    ///         })
+    ///     })
+    /// # }
+    /// # }
+    /// ```
+    ///
+    /// An error of the hook is the save's, which then writes nothing; one caused by a `sqlx` error that refuses the
+    /// values, as a broken constraint, is [`Saved::Refused`], as one of the record's own row. The scopes are checked
+    /// after the hook, so the rows it writes count for a [condition](Self::scope_where). The audit log has the record's
+    /// own values alone.
+    pub fn after_save<F>(mut self, hook: F) -> Self
+    where
+        R: Identifiable,
+        F: for<'a> Fn(
+                &'a mut <D::Database as Database>::Connection,
+                &'a R::Id,
+                &'a R,
+                &'a PageContext<'a>,
+            ) -> BoxFuture<'a, Result<()>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.after_save = Some(Arc::new(hook));
+        self
+    }
+
+    /// The same records, whose deletes run `hook` in their transaction before the record's row goes (#1830), as it
+    /// deletes the rows that point at it. It runs only for a record that is there, in the scopes and at the version the
+    /// delete names; the delete then checks the version and the columns of [`scope`](Self::scope) again, but no
+    /// [condition](Self::scope_where), which may look at the rows the hook deleted. Its errors are as those of [`after_save`](Self::after_save), [`Written::Refused`] here. In place of
+    /// a hook they had.
+    pub fn before_delete<F>(mut self, hook: F) -> Self
+    where
+        R: Identifiable,
+        F: for<'a> Fn(
+                &'a mut <D::Database as Database>::Connection,
+                &'a R::Id,
+                &'a PageContext<'a>,
+            ) -> BoxFuture<'a, Result<()>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.before_delete = Some(Arc::new(hook));
+        self
+    }
+
     /// The same records, of a type of their own that `M` names: a page finds each records in the request by their type
     /// ([`InRequest`](bails::data::InRequest)), so those a [`scope`](Self::scope) keeps to a detail's master and those
     /// of every row of the table are both there, as `SqlCrud<D, R, Rentals>` and `SqlCrud<D, R>`.
@@ -2112,6 +2287,8 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
             table: self.table,
             scopes: self.scopes,
             audit: self.audit,
+            after_save: self.after_save,
+            before_delete: self.before_delete,
             listed: self.listed,
             record: PhantomData,
         }
@@ -2216,6 +2393,17 @@ where
         cx: &PageContext<'_>,
         values: &mut Values<'q, D::Database>,
     ) -> Result<Vec<String>> {
+        self.conditions_in(&self.scopes, key, cx, values)
+    }
+
+    /// The conditions of `scopes` and of `key`, with their values bound into `values`.
+    fn conditions_in<'q>(
+        &self,
+        scopes: &[Arc<Scope<D::Database>>],
+        key: Option<&'q R::Id>,
+        cx: &PageContext<'_>,
+        values: &mut Values<'q, D::Database>,
+    ) -> Result<Vec<String>> {
         let mut conditions = Vec::new();
         if let Some(key) = key {
             self.check_key()?;
@@ -2223,7 +2411,7 @@ where
             key.bind(values);
         }
         conditions.extend(self.table.marked.map(|marked| format!("{marked} = FALSE")));
-        for scope in self.scopes.iter() {
+        for scope in scopes {
             match &**scope {
                 Scope::Column { column, value, .. } => {
                     conditions.push(format!("{column} = ?"));
@@ -2282,6 +2470,27 @@ where
             where_clause(&conditions)
         ));
         let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
+            .await
+            .map_err(failed)?;
+        Ok(match row {
+            Some(row) => D::Database::first_number(&row).map_err(failed)? > 0,
+            None => false,
+        })
+    }
+
+    /// Whether a record meets `conditions`, whose values are `values`, on `connection`.
+    async fn is_there(
+        &self,
+        connection: &mut Connection<D>,
+        conditions: &[String],
+        values: Values<'_, D::Database>,
+    ) -> Result<bool> {
+        let sql = statement::<D>(&format!(
+            "SELECT COUNT(*) FROM {}{}",
+            self.table.name,
+            where_clause(conditions)
+        ));
+        let row = D::Database::fetch_first_on(connection, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
         Ok(match row {
@@ -2775,19 +2984,38 @@ fn refused<D: RecordsDialect>(error: sqlx::Error) -> Result<()> {
     }
 }
 
+/// The kind of the constraint that `told` says a write broke, if it is one.
+fn constraint_of(told: &dyn DatabaseError) -> Option<Constraint> {
+    match told.kind() {
+        sqlx::error::ErrorKind::UniqueViolation => Some(Constraint::Unique),
+        sqlx::error::ErrorKind::ForeignKeyViolation => Some(Constraint::Reference),
+        sqlx::error::ErrorKind::CheckViolation => Some(Constraint::Check),
+        sqlx::error::ErrorKind::NotNullViolation => Some(Constraint::Required),
+        _ => None,
+    }
+}
+
+/// Why the database refused what a hook wrote with a record of `table`, when that is what caused `error`, the hook's;
+/// else `error`.
+fn refused_with<D: RecordsDialect>(table: &Table, error: Error) -> Result<Refusal> {
+    let told = std::error::Error::source(&error)
+        .and_then(|cause| cause.downcast_ref::<sqlx::Error>())
+        .and_then(sqlx::Error::as_database_error)
+        .filter(|told| D::refuses(*told));
+    let Some(told) = told else {
+        return Err(error);
+    };
+    tracing::warn!(error = %told, "the database refused what is written with a record for its values");
+    let refusal = constraint_of(told).map(|constraint| table.refusal(constraint, D::broken(told)).0);
+    Ok(refusal.unwrap_or_default())
+}
+
 /// What a save the database refused with `error` gives, and an error as [`refused`] does: [`Saved::Taken`] when the
 /// record has a `written` key, which another one has.
 fn unsaved<D: RecordsDialect, I>(table: &Table, written: bool, error: sqlx::Error) -> Result<Saved<I>> {
-    let told = error.as_database_error().and_then(|told| {
-        let constraint = match told.kind() {
-            sqlx::error::ErrorKind::UniqueViolation => Constraint::Unique,
-            sqlx::error::ErrorKind::ForeignKeyViolation => Constraint::Reference,
-            sqlx::error::ErrorKind::CheckViolation => Constraint::Check,
-            sqlx::error::ErrorKind::NotNullViolation => Constraint::Required,
-            _ => return None,
-        };
-        Some(table.refusal(constraint, D::broken(told)))
-    });
+    let told = error
+        .as_database_error()
+        .and_then(|told| Some(table.refusal(constraint_of(told)?, D::broken(told))));
     match told {
         Some((_, true)) if written => Ok(Saved::Taken),
         told => {
@@ -2906,43 +3134,77 @@ where
         Some((self.table.ordered::<D>(column, cx)?, sort.order))
     }
 
-    /// The page of `query` when its filter keeps few rows: they are found first, in any order, by as many processes as
-    /// the database likes, and sorted after (#1803). `None` when there are more, which is soon seen, or when the page
-    /// has none.
-    ///
-    /// Few are three times those up to the page's last, as a reading in the page's order, by one process, ends at that
-    /// last one: of more, it reads less of the table than several processes that look for them all.
+    /// The page of `query` when its filter keeps few rows: see [`found`].
     async fn found(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Option<Vec<R>>> {
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
         conditions.extend(self.filtered(query.filter, &mut values, cx)?);
-        let most = query
-            .first
-            .saturating_add(query.count)
-            .saturating_mul(3)
-            .min(MOST_FOUND);
-        values.add(bigint(most + 1));
-        values.add(bigint(query.count)).add(bigint(query.first));
-        let found = format!(
-            "(SELECT * FROM {}{} LIMIT ?) AS {FOUND}",
-            self.table.name,
-            where_clause(&conditions)
-        );
-        let sort = self.sort_of(query, cx);
         let listed = listed::<D>(&self.pool, &self.table, &self.listed).await?;
-        let sql = statement::<D>(&(self.table).page::<D>(&found, &listed, &[], sort, &self.ties(), true, cx));
-        let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
-            .await
-            .map_err(failed)?;
-        let Some(first) = rows.first() else {
-            return Ok(None);
-        };
-        if D::Database::number(first, FOUND_ROWS).map_err(failed)? > bigint(most) {
-            return Ok(None);
-        }
-        let rows = rows.iter().map(|row| R::from_row(row).map_err(failed));
-        rows.collect::<Result<_>>().map(Some)
+        let sort = self.sort_of(query, cx);
+        found::<D, R>(
+            &self.pool,
+            &self.table,
+            self.table.name,
+            &listed,
+            &conditions,
+            values,
+            query,
+            sort,
+            &self.ties(),
+            cx,
+        )
+        .await
     }
+}
+
+/// The page of `query` of the rows of `source` that meet `conditions`, whose values are `values`, when these are few:
+/// they are found first, in any order, by as many processes as the database likes, and sorted after (#1803). `None` when
+/// there are more, which is soon seen, or when the page has none.
+///
+/// Few are three times those up to the page's last, as a reading in the page's order, by one process, ends at that
+/// last one: of more, it reads less of the table than several processes that look for them all.
+#[allow(clippy::too_many_arguments)]
+async fn found<D, R>(
+    pool: &Pool<D::Database>,
+    table: &Table,
+    source: &str,
+    listed: &str,
+    conditions: &[String],
+    mut values: Values<'_, D::Database>,
+    query: &Query<'_, Filters>,
+    sort: Option<(Ordered<'_>, SortOrder)>,
+    ties: &str,
+    cx: &PageContext<'_>,
+) -> Result<Option<Vec<R>>>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+    R: for<'r> FromRow<'r, <D::Database as Database>::Row>,
+    i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+{
+    let most = query
+        .first
+        .saturating_add(query.count)
+        .saturating_mul(3)
+        .min(MOST_FOUND);
+    values.add(bigint(most + 1));
+    values.add(bigint(query.count)).add(bigint(query.first));
+    let found = format!(
+        "(SELECT * FROM {source}{} LIMIT ?) AS {FOUND}",
+        where_clause(conditions)
+    );
+    let sql = statement::<D>(&table.page::<D>(&found, listed, &[], sort, ties, true, cx));
+    let rows = D::Database::fetch_all(pool, sql, values.into_arguments()?)
+        .await
+        .map_err(failed)?;
+    let Some(first) = rows.first() else {
+        return Ok(None);
+    };
+    if D::Database::number(first, FOUND_ROWS).map_err(failed)? > bigint(most) {
+        return Ok(None);
+    }
+    let rows = rows.iter().map(|row| R::from_row(row).map_err(failed));
+    rows.collect::<Result<_>>().map(Some)
 }
 
 /// The names a grouped statement reads its columns as.
@@ -3067,6 +3329,18 @@ where
              ORDER BY {order}, {GROUPED_BY} ASC",
             D::text(GROUPED_BY),
             inner = inner_order,
+        )
+    } else if let Some((period, start)) =
+        period.and_then(|period| Some((period, D::period_start(&table.dated::<D>(column), period)?)))
+    {
+        // PostgreSQL cannot tell how many values an expression has, expects as many as the column's, and sorts all the
+        // rows on disk before it groups them (#1821). Of a column of a `UNION ALL` it expects 200, and hashes them, in
+        // several processes; the second half gives no row.
+        format!(
+            "SELECT {} AS {GROUP}, NULL AS {GROUP_LABEL}, {measures} FROM (SELECT *, {start} AS {GROUPED_BY} \
+             FROM {name}{rows} UNION ALL SELECT *, {start} FROM {name} WHERE 1 = 0) AS {GROUPED} \
+             GROUP BY {GROUPED_BY} ORDER BY {GROUPED_BY} DESC LIMIT ?",
+            D::period(GROUPED_BY, period),
         )
     } else {
         // A period is a text already, and MySQL takes it as grouped by only as it is.
@@ -3535,19 +3809,35 @@ where
             },
             _ => &empty,
         };
-        let mut values = Values::new();
-        let mut conditions = self.conditions(Some(key), cx, &mut values)?;
-        match versioning {
-            Versioning::Column(expression) | Versioning::Expression(expression) => {
-                let Ok(at) = i64::try_from(version) else {
-                    drop(transaction);
-                    return self.written(0, key, cx).await;
-                };
-                conditions.push(format!("{expression} = ?"));
-                values.add(at);
+        // The conditions of the record at its version, in `scopes`.
+        let at_version = |scopes: &[Arc<Scope<D::Database>>]| {
+            let mut values = Values::new();
+            let mut conditions = self.conditions_in(scopes, Some(key), cx, &mut values)?;
+            match versioning {
+                Versioning::Column(expression) | Versioning::Expression(expression) => {
+                    conditions.push(format!("{expression} = ?"));
+                    // A version past an `i64` is no record's.
+                    values.add(i64::try_from(version).unwrap_or(-1));
+                }
+                Versioning::Values => conditions.extend(self.unchanged(read, &mut values)),
             }
-            Versioning::Values => conditions.extend(self.unchanged(read, &mut values)),
+            Ok::<_, Error>((conditions, values))
+        };
+        let mut scopes = self.scopes.to_vec();
+        if let Some(hook) = &self.before_delete {
+            let (conditions, values) = at_version(&scopes)?;
+            if !self.is_there(&mut transaction, &conditions, values).await? {
+                drop(transaction);
+                return self.written(0, key, cx).await;
+            }
+            if let Err(error) = hook.run(&mut transaction, key, cx).await {
+                return refused_with::<D>(&self.table, error).map(|_| Written::Refused);
+            }
+            // The record met the conditions, and the rows the hook deleted may have been why. The columns are of its own
+            // row, so the delete checks them itself.
+            scopes.retain(|scope| scope.column().is_some());
         }
+        let (conditions, values) = at_version(&scopes)?;
         let delete = match (self.table.marked, versioning) {
             (None, _) => format!("DELETE FROM {}", self.table.name),
             (Some(marked), Versioning::Column(version)) => {
@@ -3669,6 +3959,11 @@ where
                 R::Id::read(&row, &names).map_err(failed)?
             }
         };
+        if let Some(hook) = &self.after_save
+            && let Err(error) = hook.run(&mut transaction, &key, record, cx).await
+        {
+            return refused_with::<D>(table, error).map(Saved::Refused);
+        }
         self.check_written(&mut transaction, &key, cx).await?;
         if self.audit.is_some() {
             let after = self.values_of(&mut transaction, &key, cx).await?;
@@ -3742,6 +4037,11 @@ where
         if changed == 0 {
             return Ok(Saved::Stale);
         }
+        if let Some(hook) = &self.after_save
+            && let Err(error) = hook.run(&mut transaction, key, record, cx).await
+        {
+            return refused_with::<D>(table, error).map(Saved::Refused);
+        }
         self.check_written(&mut transaction, key, cx).await?;
         if self.audit.is_some() {
             let after = self.values_of(&mut transaction, key, cx).await?;
@@ -3762,19 +4062,7 @@ where
         }
         let mut values = Values::new();
         let conditions = self.conditions(Some(key), cx, &mut values)?;
-        let sql = statement::<D>(&format!(
-            "SELECT COUNT(*) FROM {}{}",
-            self.table.name,
-            where_clause(&conditions)
-        ));
-        let row = D::Database::fetch_first_on(connection, sql, values.into_arguments()?)
-            .await
-            .map_err(failed)?;
-        let found = match row {
-            Some(row) => D::Database::first_number(&row).map_err(failed)? > 0,
-            None => false,
-        };
-        if found {
+        if self.is_there(connection, &conditions, values).await? {
             Ok(())
         } else {
             Err(Error::new(

@@ -412,6 +412,8 @@ fn without_the_feature_numbers_and_dates_are_written_plain() {
     assert_eq!(written(Number::from(0.5), "fr"), "0.5");
     let when = DateTime::new(2026, 12, 31, 14, 30, 5).unwrap();
     assert_eq!(when.format(&locale("en")).unwrap(), "2026-12-31 14:30:05");
+    let month = |year| Month::new(year, 3).unwrap().format(&locale("en")).unwrap();
+    assert_eq!((month(2026).as_str(), month(-1).as_str()), ("2026-03", "-0001-03"));
     assert_eq!(locale("en").first_day_of_week(), 1);
     assert!(!locale("en").uses_12_hours());
 }
@@ -444,4 +446,42 @@ fn a_calendar_is_written_as_its_locale_writes_it() {
     assert_eq!(of("en-GB", false).date, "dd/MM/y");
     // The digits of the time are not taken as a part of its words.
     assert_eq!(of("ar-EG", true).am, "ص");
+}
+
+#[cfg(feature = "formats")]
+#[test]
+fn a_month_is_written_with_its_year() {
+    let month = |tag: &str| Month::new(2026, 12).unwrap().format(&locale(tag)).unwrap();
+    assert_eq!(
+        ["en", "es-PA", "de", "fr", "ja", "ru"].map(month),
+        [
+            "December 2026",
+            "diciembre de 2026",
+            "Dezember 2026",
+            "décembre 2026",
+            "2026年12月",
+            "декабрь 2026\u{202f}г."
+        ]
+    );
+    assert_eq!(Month::new(2026, 13), None);
+    assert_eq!(Month::new(2026, 0), None);
+}
+
+#[cfg(feature = "chrono")]
+#[test]
+fn a_moment_has_the_date_and_the_time_of_its_zone() {
+    use chrono::{FixedOffset, NaiveDate, TimeZone, Utc};
+    let hours = |hours: i32| FixedOffset::east_opt(hours * 3600).unwrap();
+    let new_year = Utc.with_ymd_and_hms(2027, 1, 1, 2, 30, 0).unwrap();
+    let panama = DateTime::in_zone(new_year, &hours(-5));
+    assert_eq!(panama, DateTime::new(2026, 12, 31, 21, 30, 0).unwrap());
+    // The zone a moment is in says nothing of the one it is shown in.
+    let tokyo = new_year.with_timezone(&hours(9));
+    assert_eq!(DateTime::in_zone(tokyo, &hours(-5)), panama);
+    let day = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+    assert_eq!(Month::from(day), Month::new(2026, 12).unwrap());
+
+    // At the end of chrono's years there is no later day: no panic.
+    let last = chrono::DateTime::<Utc>::MAX_UTC;
+    assert_eq!(DateTime::in_zone(last, &hours(5)), DateTime::from(last.naive_utc()));
 }
