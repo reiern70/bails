@@ -31,7 +31,7 @@ use bails_sqlx::sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteRow,
 };
 use bails_sqlx::sqlx::{self, Connection, FromRow, Row};
-use bails_sqlx::{Counted, Sqlite};
+use bails_sqlx::{Counted, SqlResultExt, Sqlite};
 use http::StatusCode;
 use serde_json::json;
 use suite::{Note, Ops, insert_note, owner};
@@ -455,6 +455,28 @@ async fn the_list_of_sqlite_leaves_out_the_columns_its_table_says() {
         StatusCode::INTERNAL_SERVER_ERROR,
         "the table has no column `text`"
     );
+}
+
+#[tokio::test]
+async fn the_records_of_sqlite_are_written_with_the_rows_of_another_table() {
+    let pool = memory(&letters::letter("INTEGER PRIMARY KEY", "BLOB", '"')).await;
+    sqlx::query(letters::LETTER_TO)
+        .execute(&pool)
+        .await
+        .expect("the names have a table");
+    let letters: SqlCrud<Sqlite, letters::Letter> = SqlCrud::new(pool.clone(), letters::table());
+    let letters = letters::with_recipients!(
+        letters,
+        "INSERT INTO letter_to (letter, name) VALUES (?, ?)",
+        "DELETE FROM letter_to WHERE letter = ?"
+    );
+    letters::check_recipients(Arc::new(letters::Letters(letters)), async || {
+        sqlx::query_as(letters::RECIPIENTS)
+            .fetch_all(&pool)
+            .await
+            .expect("the names are read")
+    })
+    .await;
 }
 
 /// A file deleted when the test ends, with SQLite's journal.

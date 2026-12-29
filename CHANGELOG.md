@@ -31,6 +31,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   (#1829), which only a record found by its key has.
 - `bails-sqlx`: the feature `derive` turns on `sqlx`'s derives, as `#[derive(FromRow)]`, and `SqlResultExt` gives the
   error of a statement of your own as Bails' own (#1831): `sqlx::query(…).execute(&pool).await.or_failed()?`.
+- `bails-sqlx`: `SqlCrud::after_save` and `SqlCrud::before_delete` take a hook that writes the rows of other tables in
+  the record's transaction, with its id (#1830), as the moderators of a room. What the hook breaks, or refuses, leaves
+  nothing written.
 - **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
   them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
   form sent a choice nobody had made and `required` never refused it.

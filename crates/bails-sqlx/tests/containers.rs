@@ -30,7 +30,8 @@ use bails::data::group::Period;
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{BackingLimits, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore};
 use bails_sqlx::records::{
-    AuditEntry, Filtered, Join, PLACE, SqlCrud, SqlList, Table, TableRecord, Values, audit_log_table, create_audit_log,
+    AuditEntry, Condition, Filtered, Join, PLACE, SqlCrud, SqlList, Table, TableRecord, Values, audit_log_table,
+    create_audit_log,
 };
 use bails_sqlx::sqlx::mysql::{MySqlPool, MySqlPoolOptions, MySqlRow};
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
@@ -39,7 +40,7 @@ use bails_sqlx::sqlx::{self, FromRow, Row};
 use bails_sqlx::views::{ViewTable, create_saved_views, saved_view_table};
 use bails_sqlx::{
     DatabaseBacking, DatabaseStore, DatabaseStoreLimits, Dialect, MySql, MySqlBacking, MySqlStore, PostgresBacking,
-    PostgresStore, TimeSpan,
+    PostgresStore, SqlResultExt, TimeSpan,
 };
 use bails_test::backings::{BackingSuite, backed_store_suite, restart};
 use bails_test::stores::{SessionIdSuite, SessionStoreSuite, SpentSetSuite, StoreSuite};
@@ -811,6 +812,29 @@ async fn the_rows_of_a_table_of_postgres_without_a_key_are_listed_by_their_place
 }
 
 #[tokio::test]
+async fn the_records_of_postgres_are_written_with_the_rows_of_another_table() {
+    let schema = letters::letter("BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY", "BYTEA", '"');
+    let (_container, pool) = postgres(&schema).await;
+    sqlx::query(letters::LETTER_TO)
+        .execute(&pool)
+        .await
+        .expect("the names have a table");
+    let letters: SqlCrud<bails_sqlx::Postgres, letters::Letter> = SqlCrud::new(pool.clone(), letters::table());
+    let letters = letters::with_recipients!(
+        letters,
+        "INSERT INTO letter_to (letter, name) VALUES ($1, $2)",
+        "DELETE FROM letter_to WHERE letter = $1"
+    );
+    letters::check_recipients(Arc::new(letters::Letters(letters)), async || {
+        sqlx::query_as(letters::RECIPIENTS)
+            .fetch_all(&pool)
+            .await
+            .expect("the names are read")
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn the_list_of_postgres_leaves_out_the_columns_its_table_says() {
     let schema = letters::letter("BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY", "BYTEA", '"');
     let (_container, pool) = postgres(&schema).await;
@@ -1108,6 +1132,7 @@ async fn check_records_on_mysql(server: &str) {
     check_audit_on_mysql(server).await;
     check_refused_on_mysql(server).await;
     check_letters_on_mysql(server).await;
+    check_recipients_on_mysql(server).await;
 
     let pool = mysql(server, "records_list", &[list::LOG, list::LINES]).await;
     let table = Table::new("import_log")
@@ -1129,6 +1154,24 @@ async fn check_letters_on_mysql(server: &str) {
             .execute(&pool)
             .await
             .expect("a seal is written");
+    })
+    .await;
+}
+
+async fn check_recipients_on_mysql(server: &str) {
+    let schema = letters::letter("BIGINT AUTO_INCREMENT PRIMARY KEY", "BLOB", '`');
+    let pool = mysql(server, "records_recipients", &[&schema, letters::LETTER_TO]).await;
+    let letters: SqlCrud<MySql, letters::Letter> = SqlCrud::new(pool.clone(), letters::table());
+    let letters = letters::with_recipients!(
+        letters,
+        "INSERT INTO letter_to (letter, name) VALUES (?, ?)",
+        "DELETE FROM letter_to WHERE letter = ?"
+    );
+    letters::check_recipients(Arc::new(letters::Letters(letters)), async || {
+        sqlx::query_as(letters::RECIPIENTS)
+            .fetch_all(&pool)
+            .await
+            .expect("the names are read")
     })
     .await;
 }
