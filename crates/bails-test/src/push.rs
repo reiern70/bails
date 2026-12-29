@@ -216,7 +216,10 @@ impl Tester {
     }
 
     /// Closes the current page's connection, as the client does when the page goes. What is pushed until the
-    /// tester [connects](Self::connect) again, the server keeps for a while, and sends then.
+    /// tester [connects](Self::connect) again, the server keeps for a while, and sends then. The application's
+    /// [connection listeners](bails::AppBuilder::connection_listener) hear that the page left once its
+    /// [`push_grace`](bails::AppBuilder::push_grace) is over, which a test need not wait for (#1883):
+    /// `tester.app().sweep_connections_after(Duration::from_secs(15))`.
     pub fn disconnect(&mut self) -> &mut Self {
         self.push = None;
         self

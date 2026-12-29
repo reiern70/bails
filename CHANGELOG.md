@@ -132,6 +132,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   an `Autocomplete` or a `Chips` (#1843): the element around it takes none, so it stayed where it was. In `bails-test`,
   `assert_focus`, `assert_attribute` and `assert_required` find that control too. To do: `assert_no_attribute` fails now
   for an attribute the control has.
+- `App::sweep_connections_after` tells the connection listeners of the pages that broke off as if that much time had
+  passed (#1883), so a test of an application built elsewhere need not wait for its `push_grace`.
 
 ## 0.2.0 (2026-12-26)
 
