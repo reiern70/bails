@@ -429,6 +429,13 @@ pub trait Children<S>: Send + Sync {
     /// The component for the nested `bails:id` `id`.
     fn get(&self, id: &str) -> Option<&dyn Component<S>>;
 
+    /// Whether this is the struct of a template or a fragment, which renders its own markup alone (#1850), which the
+    /// `#[template]` macro tells.
+    #[doc(hidden)]
+    fn is_template(&self) -> bool {
+        false
+    }
+
     /// Whether all its components are of [deaf](Component::deaf) types (#842), which the `#[template]` macro tells.
     /// The default, `false`, does not know.
     fn all_deaf() -> bool
@@ -556,10 +563,67 @@ impl<T: ?Sized> EachChild<T> for () {
 ///
 /// The code the `#[template]` macro writes asks for it where an element has nested ids, so a component that would
 /// not render them, such as a label, does not compile there.
+///
+/// A function that returns `impl Component<S>` hides it, so its component goes into no such element: it returns
+/// `impl Component<S> + WithChildren<Children: ChildrenOf<…>>`, with the element's struct in [`ChildrenOf`].
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not say that it renders the components inside its element",
+    label = "goes at an element with nested `bails:id`s, but does not say that it renders them",
+    note = "a function that returns `impl Component<S>` hides them: have it return \
+            `impl Component<S> + WithChildren<Children: ChildrenOf<…>>`, with the struct of the element"
+)]
 pub trait WithChildren {
     /// The struct of the children, written by the `#[template]` macro.
     type Children;
 }
+
+/// The struct the `#[template]` macro wrote for an element with nested ids, whatever the types of its components are
+/// (#1852): `page_view::Rooms<…>` is `ChildrenOf<page_view::Rooms>`. The macro asks for it where an element has nested
+/// ids, so a function gives back a part of a page without spelling out the type of each component in it, however deep
+/// they are nested. The components inside an element, as those of a list's row, are `impl Children<S> + ChildrenOf<…>`;
+/// a component with its nested ones, as a form or a dialog, is
+/// `impl Component<S> + WithChildren<Children: ChildrenOf<…>>`.
+///
+/// ```
+/// use bails::{
+///     Button, Children, ChildrenOf, Component, Container, Form, TextField, WithChildren, lens, template,
+/// };
+///
+/// # #[derive(Default)]
+/// struct Person {
+///     name: String,
+/// }
+///
+/// // <form bails:id="form"><input bails:id="name">
+/// //   <bails:container bails:id="buttons"><button bails:id="save">Save</button></bails:container></form>
+/// #[template("tests/templates/form.html")]
+/// struct FormView;
+///
+/// fn buttons() -> impl Children<Person> + ChildrenOf<form_view::form::Buttons> {
+///     form_view::form::Buttons {
+///         save: Button::new(|_: &mut Person, _| {}),
+///     }
+/// }
+///
+/// fn form() -> impl Component<Person> + WithChildren<Children: ChildrenOf<form_view::Form>> {
+///     Form::new(form_view::Form {
+///         name: TextField::new(lens!(Person => name)),
+///         buttons: Container::new(buttons()),
+///     })
+/// }
+///
+/// fn page() -> Box<dyn Component<Person>> {
+///     Box::new(FormView { form: form() })
+/// }
+/// # page();
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not the struct of the components inside that element",
+    label = "not `{T}`, the struct of that element",
+    note = "a function that gives them back says so in its type: `impl Children<S> + ChildrenOf<{T}>`, or \
+            `impl Component<S> + WithChildren<Children: ChildrenOf<{T}>>` for the component of the element"
+)]
+pub trait ChildrenOf<T> {}
 
 /// A struct written by the `#[template]` macro for a template file: it renders the template, filling its ids with its
 /// fields. Used as a component, it is a page's root or a panel: placed at an element of another template, it renders
@@ -3209,6 +3273,9 @@ impl<'r> RenderContext<'r> {
     /// component's [`head`](Component::head) does: the markup of each once, however many times the template renders.
     pub fn render_body<S>(&mut self, markup: &Markup, children: &dyn Children<S>, state: &S) -> Result<()> {
         let template = markup.element().is_none() && !std::ptr::eq(markup, Markup::empty());
+        if !template && children.is_template() {
+            self.lost_panel(markup)?;
+        }
         if template {
             self.check_syntax(markup)?;
             self.scope.enter(markup);
@@ -3226,6 +3293,24 @@ impl<'r> RenderContext<'r> {
             self.scope.leave(markup);
         }
         result
+    }
+
+    /// What follows a panel given as the children of the element at `markup` (#1850), which renders that element's body
+    /// and nothing of the panel: an error in development, a warning in production.
+    fn lost_panel(&self, markup: &Markup) -> Result<()> {
+        let problem = || {
+            format!(
+                "the component at `{}` got the struct of a template as its children, at {}, so the template does not \
+                 render: put the panel itself there, or at a bails:id inside the element",
+                self.path,
+                markup.location()
+            )
+        };
+        if self.mode == Mode::Development {
+            return Err(Error::new(ErrorKind::Internal, problem()));
+        }
+        warn_once("panel as children", markup.location(), problem);
+        Ok(())
     }
 
     /// Gives the markup `render` writes, which stays out of the page (#1590): for a component that writes something else

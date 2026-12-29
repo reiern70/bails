@@ -1466,7 +1466,6 @@ fn level(
     let mut loadless = Vec::new();
     // And of a handleless one (#1747).
     let mut handleless = Vec::new();
-    let mut extra_generics = Vec::new();
     let mut module_items = Vec::new();
     if let Some(layout) = layout {
         let generic = &layout.generic;
@@ -1520,7 +1519,7 @@ fn level(
             let nested_generics = nested.generics();
             let nested_fields = nested.field_idents();
             module_items.push(quote! {
-                pub struct #nested_ident<#(#nested_generics),*> { #(pub #nested_fields: #nested_generics),* }
+                pub struct #nested_ident<#(#nested_generics = ()),*> { #(pub #nested_fields: #nested_generics),* }
             });
             module_items.push(nested.with_methods(&nested_ident, None));
             if !nested.module_items.is_empty() {
@@ -1528,13 +1527,9 @@ fn level(
                 let items = &nested.module_items;
                 module_items.push(quote!(pub mod #name { #(#items)* }));
             }
-            let arguments: Vec<Ident> = (0..nested.fields.len())
-                .map(|i| format_ident!("__{}{}", generic, i))
-                .collect();
             bounds.push(quote! {
-                #generic: ::bails::Component<__S> + ::bails::WithChildren<Children = #nested_path<#(#arguments),*>>
+                #generic: ::bails::Component<__S> + ::bails::WithChildren<Children: ::bails::ChildrenOf<#nested_path>>
             });
-            extra_generics.extend(arguments);
         } else {
             bounds.push(quote!(#generic: ::bails::Component<__S>));
         }
@@ -1568,15 +1563,24 @@ fn level(
     } else {
         quote!(#path<#(#generics),*>)
     };
+    let is_template = matches!(owner, Owner::Template(_)).then(|| {
+        quote! {
+            fn is_template(&self) -> bool {
+                true
+            }
+        }
+    });
     impls.push(quote! {
         #[allow(non_camel_case_types)]
-        impl<__S, #(#generics,)* #(#extra_generics),*> ::bails::Children<__S> for #self_type
+        impl<__S, #(#generics),*> ::bails::Children<__S> for #self_type
         where
             #(#bounds,)*
         {
             fn get(&self, id: &str) -> ::core::option::Option<&dyn ::bails::Component<__S>> {
                 #body
             }
+
+            #is_template
 
             fn all_deaf() -> bool {
                 true #(&& #deaf)*
@@ -1596,6 +1600,10 @@ fn level(
         }
     });
     if let Owner::Element = owner {
+        // Told by the name of its struct alone, whatever its components are (#1852).
+        impls.push(quote! {
+            impl<#(#generics),*> ::bails::ChildrenOf<#path> for #self_type {}
+        });
         // The children as one type that each borrows as: the columns of a data table as columns (#151).
         impls.push(quote! {
             #[allow(non_camel_case_types)]
