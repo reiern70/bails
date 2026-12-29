@@ -78,6 +78,12 @@
 //! DELETE FROM note WHERE id = ? AND owner = ? AND version = ?
 //! ```
 //!
+//! With [`Table::marks_deleted`], a delete marks the row, and every other statement leaves the marked rows out:
+//!
+//! ```sql
+//! UPDATE note SET deleted = TRUE, version = version + 1 WHERE id = ? AND deleted = FALSE AND owner = ? AND version = ?
+//! ```
+//!
 //! An update that changed no row is [`Saved::Stale`]. A delete that changed none counts the records with its key, in
 //! the scope: there is none, the record is [`Written::Gone`]; there is one, it is [`Written::Changed`]. The search keeps the records any of whose searched
 //! columns hold the text the user typed, trimmed, whatever its case (on SQLite, the case of ASCII letters), its `%`,
@@ -750,6 +756,7 @@ pub struct Table {
     fields: Vec<(&'static str, &'static str)>,
     shown: Vec<(&'static str, ShownAs, &'static str)>,
     unlogged: Vec<&'static str>,
+    marked: Option<&'static str>,
 }
 
 impl Table {
@@ -776,6 +783,7 @@ impl Table {
             fields: Vec::new(),
             shown: Vec::new(),
             unlogged: Vec::new(),
+            marked: None,
         }
     }
 
@@ -910,6 +918,36 @@ impl Table {
                 self.name
             );
         }
+        self
+    }
+
+    /// The same table, which keeps its deleted rows (#1826): [`SqlCrud`] deletes a row by writing `TRUE` into its column
+    /// `column`, a boolean, in place of removing it, and an insert writes `FALSE` into it. A row so marked is in no
+    /// statement of theirs, as one that is not there. The delete checks the version and the scopes and writes the audit
+    /// log as any other, and sets a version column to the next.
+    ///
+    /// The database still counts the marked rows: a unique constraint refuses a value one of them has, unless it leaves
+    /// them out, and no foreign key refuses the delete of a row others point at. A [`SqlList`] does not look at the
+    /// column.
+    ///
+    /// ```
+    /// use bails_sqlx::records::Table;
+    ///
+    /// let table = Table::new("note").columns(["text"]).marks_deleted("deleted");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When `column` is the key or the version; and [`SqlCrud::new`] when it is one the records write: a mistake of the
+    /// code.
+    pub fn marks_deleted(mut self, column: &'static str) -> Self {
+        let column = column_name(column);
+        assert!(
+            !self.key.contains(&column) && self.version != Some(column),
+            "the column `{column}` that marks the deleted rows of the table `{}` is the key or the version",
+            self.name
+        );
+        self.marked = Some(column);
         self
     }
 
@@ -1807,7 +1845,16 @@ impl<D: Dialect, R, N> fmt::Debug for SqlCrud<D, R, N> {
 
 impl<D: Dialect, R, N> SqlCrud<D, R, N> {
     /// The records of `table` in the database of `pool`, which every user sees, until a [`scope`](Self::scope).
+    ///
+    /// # Panics
+    ///
+    /// When the records write the column that [marks the deleted rows](Table::marks_deleted): a mistake of the code.
     pub fn new(pool: Pool<D::Database>, table: Table) -> Self {
+        assert!(
+            table.marked.is_none_or(|marked| !table.columns.contains(&marked)),
+            "the records of the table `{}` write the column that marks its deleted rows",
+            table.name
+        );
         Self {
             pool,
             table: Arc::new(table),
@@ -1868,7 +1915,7 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
     /// # Panics
     ///
     /// When `column` is not letters, digits and underscores, starting with a letter or an underscore, or is the key,
-    /// the version, a label or the column of another scope: a mistake of the code.
+    /// the version, the mark of the deleted rows, a label or the column of another scope: a mistake of the code.
     pub fn scope<V>(
         mut self,
         column: &'static str,
@@ -1882,9 +1929,10 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
         assert!(
             !table.key.contains(&column)
                 && Some(column) != table.version
+                && Some(column) != table.marked
                 && table.joins.iter().all(|join| join.read_as != column)
                 && self.scopes.iter().all(|scope| scope.column != column),
-            "the scope's column `{column}` is the key, the version, a label or another scope's"
+            "the scope's column `{column}` is the key, the version, the deleted rows' mark, a label or another scope's"
         );
         let mut scopes = self.scopes.to_vec();
         scopes.push(Arc::new(Scope {
@@ -1920,6 +1968,7 @@ where
             conditions.extend(self.table.key_conditions());
             key.bind(values);
         }
+        conditions.extend(self.table.marked.map(|marked| format!("{marked} = FALSE")));
         for scope in self.scopes.iter() {
             conditions.push(format!("{} = ?", scope.column));
             (scope.value)(cx, values)?;
@@ -2286,6 +2335,7 @@ const JOINED: &str = "bails_joined_";
 const VERSION: &str = "bails_version";
 
 /// How [`SqlCrud`] keeps the version of a record.
+#[derive(Clone, Copy)]
 enum Versioning {
     /// In a column of the table.
     Column(&'static str),
@@ -3214,7 +3264,17 @@ where
             }
             Versioning::Values => conditions.extend(self.unchanged(read, &mut values)),
         }
-        let sql = statement::<D>(&format!("DELETE FROM {}{}", self.table.name, where_clause(&conditions)));
+        let delete = match (self.table.marked, versioning) {
+            (None, _) => format!("DELETE FROM {}", self.table.name),
+            (Some(marked), Versioning::Column(version)) => {
+                format!(
+                    "UPDATE {} SET {marked} = TRUE, {version} = {version} + 1",
+                    self.table.name
+                )
+            }
+            (Some(marked), _) => format!("UPDATE {} SET {marked} = TRUE", self.table.name),
+        };
+        let sql = statement::<D>(&format!("{delete}{}", where_clause(&conditions)));
         let changed = match D::Database::execute_on(&mut transaction, sql, values.into_arguments()?).await {
             Ok(changed) => changed,
             Err(error) => {
@@ -3269,6 +3329,10 @@ where
         if let Some(version) = table.version {
             columns.push(version);
             written.push("1");
+        }
+        if let Some(marked) = table.marked {
+            columns.push(marked);
+            written.push("FALSE");
         }
         for scope in self.scopes.iter().filter(|scope| !scope.written) {
             columns.push(scope.column);

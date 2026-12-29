@@ -76,6 +76,9 @@ the search's text among them, is bound as a parameter. No statement is built fro
 users see only some of its rows, such as a tenant's, has a scope: `SqlCrud::scope("tenant", |cx| …)` keeps every
 statement to the rows whose column holds the request's value, and an insert writes it.
 
+A table that keeps its deleted rows names the column that marks them, a boolean:
+`Table::marks_deleted("deleted")`. A delete then writes `TRUE` into it, and no other statement sees the row again.
+
 ## The records in each request
 
 `SqlCrud` hold the database's pool, but a page builds its components without a request. The application puts the

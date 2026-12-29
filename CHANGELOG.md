@@ -19,6 +19,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ### New, changed and corrected
 
+- `bails-sqlx`: `Table::marks_deleted("deleted")` keeps the deleted rows of a table (#1826): a delete of `SqlCrud`
+  writes `TRUE` into the column, with the same check of the version and the scopes and the same audit log, an insert
+  writes `FALSE`, and every other statement leaves the marked rows out.
 - **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
   them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
   form sent a choice nobody had made and `required` never refused it.

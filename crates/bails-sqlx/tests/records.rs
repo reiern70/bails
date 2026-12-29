@@ -156,6 +156,66 @@ async fn the_records_in_a_table_of_sqlite_without_a_version_compare_their_values
     suite::check_without_version(Arc::new(scoped)).await;
 }
 
+/// The records of a table that marks its deleted rows pass the suites, and no row leaves the table (#1826).
+#[tokio::test]
+async fn the_records_of_sqlite_mark_the_deleted_rows() {
+    let note = |version: &str, owner: &str| {
+        format!(
+            "CREATE TABLE note (id INTEGER PRIMARY KEY, {version}{owner}text TEXT NOT NULL, rank BIGINT NOT NULL, \
+             deleted BOOLEAN NOT NULL)"
+        )
+    };
+    let marked = async |pool: &sqlx::SqlitePool| -> Vec<i64> {
+        sqlx::query_scalar("SELECT id FROM note WHERE deleted ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    };
+    let (version, owned) = ("version BIGINT NOT NULL, ", "owner BIGINT NOT NULL, ");
+    let table = Table::new("note").columns(["text", "rank"]).marks_deleted("deleted");
+
+    let pool = memory(&note(version, owned)).await;
+    let filtered = (table.clone().searched(["text"]).sort("rank", "rank"))
+        .filter("name", "text", Filtered::Text)
+        .filter("kind", "text", Filtered::Values)
+        .filter("rank", "rank", Filtered::Number)
+        .filter("ranks", "rank", Filtered::Values)
+        .filter("same", "id", Filtered::Reference);
+    let scoped: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), filtered.clone()).scope("owner", owner);
+    let everyone: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), filtered);
+    suite::check(Arc::new(scoped), Arc::new(everyone)).await;
+    assert_eq!(marked(&pool).await, [2, 5]);
+    let version_of_marked: i64 = sqlx::query_scalar("SELECT version FROM note WHERE id = 5")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(version_of_marked, 2, "a delete is a change of the row");
+
+    let pool = memory(&note("", owned)).await;
+    let compared: SqlCrud<Sqlite, Note> =
+        SqlCrud::new(pool.clone(), table.clone().without_version()).scope("owner", owner);
+    suite::check_without_version(Arc::new(compared)).await;
+    assert_eq!(marked(&pool).await, [1]);
+
+    let pool = memory(&note(version, "")).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(audit_log_table::<Sqlite>("audit")))
+        .execute(&pool)
+        .await
+        .expect("the log is created");
+    let notes: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table.clone()).audited("audit", audit::who);
+    let lost: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table).audited("nowhere", audit::who);
+    let log: SqlCrud<Sqlite, AuditEntry> = SqlCrud::new(pool.clone(), AuditEntry::table("audit"));
+    audit::check(Arc::new(notes), Arc::new(log), Arc::new(lost)).await;
+    assert_eq!(marked(&pool).await, [1]);
+}
+
+#[tokio::test]
+#[should_panic(expected = "write the column that marks its deleted rows")]
+async fn the_records_never_write_the_mark_of_the_deleted_rows() {
+    let table = Table::new("note").marks_deleted("deleted").columns(["text", "deleted"]);
+    let _: SqlCrud<Sqlite, Note> = SqlCrud::new(memory("SELECT 1").await, table);
+}
+
 /// A value a record keeps is left by an update, and is the default of an insert (#1532).
 #[tokio::test]
 async fn a_value_kept_is_not_written() {
