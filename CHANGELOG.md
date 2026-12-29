@@ -24,6 +24,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   form sent a choice nobody had made and `required` never refused it.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
+- A text can be read in the language of somebody else than who sent the request, as an email in its reader's:
+  `Texts::text_in(&language, key, &args)`, of `cx.texts()` in a handler, `current::request()`'s `texts()` in a service,
+  and `app.texts()` in a task without a request (#1868).
 
 ## 0.2.0 (2026-12-26)
 

@@ -2012,7 +2012,9 @@ at each render in the page's language: a label of it follows `set_language`, by 
 URL; a plain string goes into any attribute, as an `AttributeModifier`'s does. A missing text fails the render, as a
 missing resource throws in Wicket, and `Texts::check` cannot know the keys the code names: render such pages in each
 language in a test. A handler that keeps a `Text` in the state, rather than the text it read, keeps no language: the
-page shows it in its own. Fluent's plurals and selectors, in the texts themselves, replace `ChoiceFormat`.
+page shows it in its own. What somebody else reads, as an email, takes its reader's language, not that of the request
+that causes it: `Texts::text_in(&language, key, &args)`, of `cx.texts()` in a handler and of `app.texts()` in a task, as
+`Localizer.getString` with a locale (#1868). Fluent's plurals and selectors, in the texts themselves, replace `ChoiceFormat`.
 `Texts::check`, in a test, finds the keys one language has and another lacks. The texts of a directory are read again in
 development when a file changes, and in any mode with `App::reload_texts` ([above](#development-mode)). Where a Wicket
 page writes `<html lang>` itself, from `getLocale()`, Bails writes it on a page whose `<html>` has none: the request's
@@ -2452,7 +2454,7 @@ What the sections above do not name, in short; each name's API documentation has
 | `setStatus`, `setHeader` of the `WebResponse` | `PageContext::set_status`, `set_header` (#1122) |
 | `setInternalErrorPage`, `setAccessDeniedPage` with a page | `AppBuilder::error_page::<P>(kind, params)` (#1029) |
 | `ComponentRenderer.renderPage`, for a mail | `App::document(&language)` (#1124) |
-| `Localizer` with a locale, outside a request | `App::texts` (#1134), or `App::document` |
+| `Localizer` with a locale, outside a request | `app.texts().text_in(&language, key, &args)` (#1868), or `App::document` |
 
 ### Sessions, sign-in and push
 

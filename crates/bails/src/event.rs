@@ -1136,6 +1136,12 @@ impl<'r> EventContext<'r> {
         self.own_text(key, Some(args))
     }
 
+    /// The application's texts, to read one in another language than the request's, as an email's in its reader's
+    /// (#1868): see [`Texts::text_in`].
+    pub fn texts(&self) -> &Texts {
+        self.texts
+    }
+
     fn own_text(&self, key: &str, args: Option<&Args>) -> Result<String> {
         let (language, locale) = self.texts.of_component(self.given(), &self.language, &self.locale);
         self.texts.find(&language, locale, &self.scope, &self.path, key, args)

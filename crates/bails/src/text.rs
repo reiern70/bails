@@ -73,6 +73,9 @@
 //! [`EventContext::text_with`](crate::EventContext::text_with), in the request's language: what a handler keeps in the
 //! state so stays in that language, where a `Text` it keeps takes the language of each render.
 //!
+//! What somebody else reads, as an email a handler or a task sends, takes its reader's language: [`Texts::text_in`]
+//! (#1868).
+//!
 //! An attribute whose value is a text is written `bails:message-` and its name, one each (#242):
 //!
 //! ```html
@@ -278,6 +281,40 @@ impl Texts {
         negotiate_languages(&[&language.0], &available, None, NegotiationStrategy::Lookup)
             .first()
             .map(|found| Language((**found).clone()))
+    }
+
+    /// The application's text `key` in `language`, with `args`, and [`Args::new`] for none (#1868): for what its reader
+    /// asked for in no request, or in somebody else's, as an email, or the row of a report a task writes.
+    ///
+    /// ```
+    /// use bails::{Args, Language, Texts};
+    ///
+    /// let texts = Texts::builder()
+    ///     .add("en", "mail-subject = Your order { $number }")
+    ///     .add("es", "mail-subject = Su pedido { $number }")
+    ///     .default_language("en")
+    ///     .build()
+    ///     .unwrap();
+    /// let reader = Language::parse("es-PA").unwrap();
+    /// let subject = texts.text_in(&reader, "mail-subject", &Args::new().with("number", "A-7"));
+    /// assert_eq!(subject.unwrap(), "Su pedido A-7");
+    /// ```
+    ///
+    /// The language is the application's that matches `language`, `es` for `es-PA`, whose numbers and dates are
+    /// written as `es-PA` writes them; else the default one. A text missing in it comes from the default language too.
+    /// The texts of the templates are not looked up. [`App::texts`](crate::App::texts) gives a task the texts, and
+    /// [`EventContext::texts`](crate::EventContext::texts) a handler.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) when there is no such text, unless the texts
+    /// [show the keys](TextsBuilder::show_missing_keys) of those, or it cannot be formatted with `args`.
+    pub fn text_in(&self, language: &Language, key: &str, args: &Args) -> Result<String> {
+        let default = self.default_language().unwrap_or(language);
+        let (spoken, locale) = match self.speaks(language) {
+            Some(spoken) => (spoken, language),
+            None => (default.clone(), default),
+        };
+        let (scope, root) = (Scope::default(), ComponentPath::root());
+        self.find(&spoken, locale, &scope, &root, key, Some(args))
     }
 
     /// Checks that every language has the same keys, in the application's bundle and in each template's, and that
