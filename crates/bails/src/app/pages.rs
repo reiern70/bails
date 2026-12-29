@@ -828,7 +828,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // The messages for handles find their components on the page as the event leaves it (#1844).
             if cx.has_messages_by_handle() {
                 if partial && fresh.is_none() {
-                    page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+                    page.data = P::load(
+                        &page.state,
+                        &PageContext::new(exchange, &app.routes, P::template(), stored.key.instance),
+                    )
+                    .await?;
                 }
                 cx.place_messages(|sought| {
                     let carriers = carriers_near::<P>(&page, sought.handle, &sought.from)?;
