@@ -86,6 +86,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   the choices in the order of their labels, as the page's language orders them, whatever renderer they have.
 - Development warns of a `Button` with no form to submit, whose handler never runs (#1849): it wants a form around it,
   one named with `submits`, or to be a `Link`.
+- `ButtonOptions::new("")` of Bails Widgets writes no empty label, which moved the template's text from the middle of a
+  button drawn with `drawn_as_button` (#1855).
 
 ## 0.2.0 (2026-12-26)
 

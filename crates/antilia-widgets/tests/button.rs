@@ -115,6 +115,7 @@ impl Page for ButtonsPage {
             drawn_disabled: Link::new(|_: &mut Clicks, _| {})
                 .drawn_as_button(save)
                 .enabled_when(|_: &Clicks| false),
+            drawn_unlabelled: Link::new(|_: &mut Clicks, _| {}).drawn_as_button(|_: &Clicks| ButtonOptions::new("")),
             framework: Container::new(buttons_view::Framework {
                 inside: Link::new(|_: &mut Clicks, _| {}).drawn_as_button(save),
             })
@@ -301,6 +302,9 @@ async fn a_link_drawn_as_a_button_keeps_its_handler_and_takes_the_look_around_it
     let html = written(&tester, "drawn_disabled");
     assert!(html.contains(r#"aria-disabled="true""#), "{html}");
     assert!(!html.contains("href"), "{html}");
+    let html = written(&tester, "drawn_unlabelled");
+    assert!(html.ends_with(">Keep</button>"), "{html}");
+    assert!(!html.contains("ant-button__label"), "{html}");
 
     let html = written(&tester, "framework:inside");
     assert!(html.contains("btn-secondary"), "{html}");
