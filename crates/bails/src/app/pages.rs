@@ -46,7 +46,7 @@ use crate::download::Ordered;
 use crate::event::{ByHandle, Removal, Requested as Requests, Sought};
 use crate::form::{
     Feedback, FormPart, Message, MessagesOf, NEXT_PAGE_MESSAGES, PagePanels, Panels, PlainFeedback, Sent, SentTwice,
-    TextFeedback, has_messages, outside_button, outside_path, warn_unshown,
+    TextFeedback, has_messages, outside_button, outside_path, warn_kept, warn_unshown,
 };
 use crate::given::Given;
 use crate::handle::{Address, Handle};
@@ -3195,6 +3195,7 @@ fn draw<P: DataPage>(
         return Err(broken);
     }
     warn_unshown(feedback.messages());
+    warn_kept(type_name::<P>(), &exchange.session);
     let asked = cx.take_head();
     // An Ajax event of a page without a session may be answered with the page itself (#1611).
     let by_ajax =

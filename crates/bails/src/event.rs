@@ -1253,6 +1253,9 @@ impl<'r> EventContext<'r> {
     /// the Ajax answer that [keeps the page](Self::keep_page) renders it in the components it updates that show it,
     /// such as the feedback panels the application's [Ajax listeners](crate::AjaxRequestListener) add. It is about no
     /// component: its path is the page's.
+    ///
+    /// A page without such a panel leaves it for the next one, and [`Mode::Development`](crate::Mode::Development) warns
+    /// of it (#1865): the `Notifications` of Bails Widgets show what their own `cx.notify(…)` sends.
     pub fn message_on_next_page(&mut self, level: Level, text: impl Into<MessageText>) {
         let Some(message) = self.asked(Message::new(ComponentPath::root(), level, text)) else {
             return;
@@ -1295,6 +1298,8 @@ impl<'r> EventContext<'r> {
     /// - It is found wherever it is: of several that carry the handle, those nearest to the component whose event runs,
     ///   each of them when they are equally near.
     /// - A component within another one added renders with it, once.
+    /// - A row of a list that is gone when the answer loads the page's data, as another user deleted it after the
+    ///   handler named it, is left out (#1866), by [`insert_inside`](Self::insert_inside) too.
     /// - A component the handler hid renders as its placeholder, so a later update can show it again. One that is
     ///   not on the page, because a component around it is hidden, is left out.
     /// - The component must write an element of its own, which its update replaces: a [`ListView`](crate::ListView)

@@ -1488,6 +1488,12 @@ impl RequestSession {
             .collect()
     }
 
+    /// How many values are kept under `key` for the next page that no page of this request showed.
+    pub(crate) fn unshown_next_page(&self, key: &str) -> usize {
+        let kept = self.next.iter().filter(|value| value.key == key);
+        kept.filter(|value| !value.shown && !value.read).count()
+    }
+
     /// The answer renders the page, or components of it: it shows what the page's data was loaded with (#1861).
     pub(crate) fn renders(&mut self) {
         for value in &mut self.next {
