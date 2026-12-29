@@ -217,6 +217,7 @@ antilia-infinite-list-end = Se muestran los { $count }
 antilia-infinite-list-most = Se muestran los primeros { $shown } de { $count }
 antilia-infinite-list-empty = Nada que mostrar
 antilia-infinite-list-more = Mostrar más
+antilia-infinite-list-earlier = Mostrar anteriores
 
 ## The breadcrumb (#117): its name, and the button showing the crumbs hidden.
 

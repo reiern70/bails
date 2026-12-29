@@ -108,11 +108,34 @@ impl DataProvider for Users {
     }
 }
 
+/// The users, the last first.
+struct Newest(Users);
+
+impl DataProvider for Newest {
+    type Row = User;
+    type Filter = String;
+
+    async fn count(&self, filter: &String, cx: &PageContext<'_>) -> Result<u64> {
+        self.0.count(filter, cx).await
+    }
+
+    async fn rows(&self, query: &Query<'_, String>, _cx: &PageContext<'_>) -> Result<Vec<User>> {
+        let mut rows = self.0.kept(query.filter);
+        rows.reverse();
+        Ok(query.slice(&rows).to_vec())
+    }
+
+    async fn row(&self, id: &u32, cx: &PageContext<'_>) -> Result<Option<User>> {
+        self.0.row(id, cx).await
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Shown {
     users: TableState<String>,
     few: TableState<String>,
     named: TableState<String>,
+    history: TableState<String>,
     chosen: String,
     /// The user whose name the page changed.
     renamed: Option<u32>,
@@ -124,6 +147,7 @@ struct Data {
     users: TableData<User>,
     few: TableData<User>,
     named: TableData<Named>,
+    history: TableData<User>,
 }
 
 type View = Loaded<Shown, Data>;
@@ -178,6 +202,12 @@ impl DataPage for ListsPage {
                 .load(&Users::default(), &shown.few, cx)
                 .await?,
             named: TableData::new(named, 2, 0, 10),
+            // The newest first, as a history's sort has them.
+            history: Reading::new()
+                .per_page(25)
+                .infinite()
+                .load(&Newest(deleted), &shown.history, cx)
+                .await?,
         })
     }
 
@@ -212,6 +242,7 @@ impl DataPage for ListsPage {
                 .action("rename", |_: &mut View, named: &Named, cx| {
                     repaint_entry(cx, "named", &named.name)
                 }),
+            history: InfiniteList::new(InState(lens!(Shown => history)), |page: &View| &page.data().history).upwards(),
             chosen: Label::new(|page: &View| page.chosen.clone()).handle(CHOSEN),
             filter: Container::empty().on("click", |page: &mut View, cx| {
                 page.users.set_filter("Nobody".to_owned());
@@ -776,4 +807,38 @@ async fn a_polled_list_renders_the_entries_it_shows_again() {
     tester.fire("few", "timer-2").await;
     assert_eq!(updated(&tester), ["bails-chosen"]);
     tester.assert_text("chosen", "ticked");
+}
+
+#[tokio::test]
+async fn a_list_that_grows_upwards_shows_the_newest_last_and_the_earlier_ones_before() {
+    let mut tester = page().await;
+    let html = written(&tester, "history");
+    assert_eq!(keys(&tester, "history"), numbers(36, 60));
+    assert!(html.contains("data-antilia-upwards=\"\""), "{html}");
+    assert!(
+        html.contains(r#"data-key="60" tabindex="0" aria-posinset="60" aria-setsize="60""#),
+        "{html}"
+    );
+    let (link, entry) = (html.find(">Show earlier</a>").unwrap(), html.find("<article").unwrap());
+    assert!(link < entry, "the link is above the entries: {html}");
+
+    // The browser shows what the server thinks: the earlier entries come alone.
+    let more = [("action", MORE_ACTION), ("shown", "25"), ("last", "36")];
+    tester.fire_with("history", "action", &more).await;
+    tester.assert_updated("history:entries");
+    assert_eq!(keys(&tester, "history:entries"), numbers(11, 35));
+
+    // Any other state of it renders the list again, whole.
+    tester
+        .fire_with(
+            "history",
+            "action",
+            &[("action", MORE_ACTION), ("shown", "3"), ("last", "58")],
+        )
+        .await;
+    tester.assert_updated("history");
+    assert_eq!(keys(&tester, "history"), numbers(1, 60));
+    let html = written(&tester, "history");
+    assert!(!html.contains("Show earlier"), "{html}");
+    assert!(html.contains(">All 60 shown</div>"), "{html}");
 }

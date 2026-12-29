@@ -32,6 +32,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Bails Widgets**: a `Tree` or a `TreeGrid` of rows of a database takes a `LoadedTree` of a `TreeSource`, whose roots
   and children are read `async`, for each request, those of closed branches never (#1887). A node of either kind is
   named in the user's language: a source has the request's context, and a `TreeProvider` asks `current::request()`.
+- **Bails Widgets**: an `InfiniteList` made `upwards` shows the newest row last, as a chat or a log (#1888): it stays at
+  its end as rows come, or where the user scrolled to, and loads the earlier ones as its top comes into sight.
 
 ## 0.2.0 (2026-12-26)
 

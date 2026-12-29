@@ -49,6 +49,9 @@ const SCROLLING_CLASS: &str = "json-infinite-list--scrolling";
 /// The attribute of a list's height, `480px`, `100%` or `70vh`, which its module sets.
 const HEIGHT_ATTRIBUTE: &str = "data-antilia-height";
 
+/// The attribute of a list that grows upwards (#1888).
+const UPWARDS_ATTRIBUTE: &str = "data-antilia-upwards";
+
 /// The class of the link to the next entries.
 const MORE_CLASS: &str = "json-infinite-list-more";
 
@@ -119,6 +122,7 @@ pub struct InfiniteList<S, R, L> {
     not_found: Option<Box<NotFoundHandler<S>>>,
     label: Option<Cow<'static, str>>,
     scrolling: bool,
+    upwards: bool,
     height: Option<BodyHeight>,
     pushed: Option<Topic>,
     poll: Option<u128>,
@@ -144,6 +148,7 @@ where
             not_found: None,
             label: None,
             scrolling: false,
+            upwards: false,
             height: None,
             pushed: None,
             poll: None,
@@ -204,6 +209,26 @@ impl<S, R, L> InfiniteList<S, R, L> {
         self
     }
 
+    /// The list grows upwards, as a chat, a log or a history (#1888): its rows come the newest first, as its sort has
+    /// them, and it shows them the newest last. It [scrolls itself](Self::scrolling), from its end, where it stays as it
+    /// renders again with newer rows, and loads the earlier ones as its top comes into sight. A user who scrolled up
+    /// stays where they are, and [`reload`] brings them back to the end.
+    pub fn upwards(mut self) -> Self {
+        self.scrolling = true;
+        self.upwards = true;
+        self
+    }
+
+    /// The number of the row at `index` among those `data` holds, from 1 at the first row of all, as shown.
+    fn number(&self, data: &TableData<R>, index: usize) -> u64 {
+        let place = data.first().saturating_add(u64::try_from(index).unwrap_or(u64::MAX));
+        if self.upwards {
+            data.count().saturating_sub(place).max(1)
+        } else {
+            place.saturating_add(1)
+        }
+    }
+
     /// Repaints the entries a [`RowsPush`] to `topic` names (#413), each alone, from the rows the page loads anew, and
     /// takes out those whose rows the page no longer loads (#1523); a refresh renders the whole list again, and an order is left to tables.
     /// The topic is a [`TopicOf`], declared once, or a [`Topic`] whose name is known only at run time.
@@ -240,7 +265,7 @@ impl<S, R, L> InfiniteList<S, R, L> {
 }
 
 /// Renders `list`, named by its [`Handle`](bails::Handle) (#1377) or its path, again and scrolls it back to its first
-/// entry, after its filter or sort changed.
+/// entry, or the newest one of a list that grows [upwards](InfiniteList::upwards), after its filter or sort changed.
 pub fn reload(cx: &mut EventContext<'_>, list: &(impl NamedRef + ?Sized)) {
     let list = list.to_address();
     cx.add_named(list.clone());
@@ -433,8 +458,14 @@ where
             return Ok(());
         };
         let shared = self.list.shared(self.markup, data, state, cx)?;
-        self.list
-            .write_entry(Some(markup), &cx.path().clone(), &shared, row, number(data, index), cx)
+        self.list.write_entry(
+            Some(markup),
+            &cx.path().clone(),
+            &shared,
+            row,
+            self.list.number(data, index),
+            cx,
+        )
     }
 
     fn has_markup_id(&self) -> bool {
@@ -586,7 +617,7 @@ where
         if self.alone {
             cx.set_attribute(COUNT_ATTRIBUTE, &data.count().to_string());
             cx.set_attribute(ROWS_ATTRIBUTE, &data.rows().len().to_string());
-            cx.set_attribute(FIRST_ATTRIBUTE, &number(data, 0).to_string());
+            cx.set_attribute(FIRST_ATTRIBUTE, &self.list.number(data, 0).to_string());
             if data.has_more() {
                 cx.set_attribute(HAS_MORE_ATTRIBUTE, "");
             }
@@ -602,13 +633,6 @@ where
     fn has_markup_id(&self) -> bool {
         true
     }
-}
-
-/// The number of the row at `index` among those `data` holds, from 1 at the first row of all.
-fn number<R>(data: &TableData<R>, index: usize) -> u64 {
-    data.first()
-        .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
-        .saturating_add(1)
 }
 
 impl<S, R, L> InfiniteList<S, R, L>
@@ -705,9 +729,13 @@ where
     ) -> Result<()> {
         let within = cx.path() != path;
         let shared = self.shared(markup, data, state, cx)?;
-        for (index, row) in data.rows().iter().enumerate().skip(from) {
+        let mut rows: Vec<(usize, &R)> = data.rows().iter().enumerate().skip(from).collect();
+        if self.upwards {
+            rows.reverse();
+        }
+        for (index, row) in rows {
             let key = row.key().to_string();
-            let number = number(data, index);
+            let number = self.number(data, index);
             if is_segment(&key) {
                 let entry = EntryOf {
                     list: self,
@@ -752,7 +780,11 @@ where
         if !data.has_more() {
             return Ok(());
         }
-        let more = cx.text("antilia-infinite-list-more")?;
+        let more = cx.text(if self.upwards {
+            "antilia-infinite-list-earlier"
+        } else {
+            "antilia-infinite-list-more"
+        })?;
         let link = cx
             .is_enabled()
             .then(|| cx.link_url_at(path, &link_event(MORE_ACTION, None)));
@@ -779,7 +811,8 @@ where
         cx.keep_page();
         if action == MORE_ACTION {
             let data = (self.rows)(state);
-            if let Some(missing) = self.missing(data, event) {
+            // Those of a list that grows upwards go before the ones shown: it renders again, and stays where it is.
+            if let Some(missing) = self.missing(data, event).filter(|_| !self.upwards) {
                 for key in missing {
                     let separator = ComponentPath::SEPARATOR;
                     cx.insert_path(
@@ -936,6 +969,9 @@ where
         }
         cx.set_attribute(LIST_ATTRIBUTE, "");
         cx.set_attribute(LOADING_ATTRIBUTE, &loading);
+        if self.upwards {
+            cx.set_attribute(UPWARDS_ATTRIBUTE, "");
+        }
         if cx.is_enabled() {
             let url = cx.event_url(ACTION_EVENT);
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{ACTION_EVENT}"), &url);
@@ -954,13 +990,19 @@ where
         }
         cx.open_tag(markup);
         let path = cx.path().clone();
-        self.write_entries(markup, data, 0, &path, state, cx)?;
         let end = End {
             list: self,
             alone: false,
         };
-        cx.render_child(END_SEGMENT, &end, end_markup(), state)?;
-        self.write_more(data, &path, cx)?;
+        if self.upwards {
+            self.write_more(data, &path, cx)?;
+            cx.render_child(END_SEGMENT, &end, end_markup(), state)?;
+        }
+        self.write_entries(markup, data, 0, &path, state, cx)?;
+        if !self.upwards {
+            cx.render_child(END_SEGMENT, &end, end_markup(), state)?;
+            self.write_more(data, &path, cx)?;
+        }
         cx.close_tag(markup);
         Ok(())
     }
@@ -1034,6 +1076,7 @@ impl<S, R, L> fmt::Debug for InfiniteList<S, R, L> {
             .field("entry_action", &self.entry_action)
             .field("label", &self.label)
             .field("scrolling", &self.scrolling)
+            .field("upwards", &self.upwards)
             .field("height", &self.height)
             .finish_non_exhaustive()
     }
