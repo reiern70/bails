@@ -140,6 +140,12 @@
 //! SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.id = purchase.customer_id) AS customer_name FROM purchase WHERE id = ?
 //! ```
 //!
+//! With [`Join::searched`], the search looks in that row too, unless the request may not read it:
+//!
+//! ```sql
+//! SELECT COUNT(*) FROM purchase WHERE (customer_id IN (SELECT bails_joined_s.id FROM customer AS bails_joined_s WHERE CAST(bails_joined_s.name AS TEXT) LIKE ? ESCAPE '\'))
+//! ```
+//!
 //! The records' filter is [`Filters`]: with the search, a [`Criterion`] for each column [`Table::filter`] names, its
 //! values bound as parameters; a criterion of another key, or not of its column's [`Filtered`] kind, is a bad request.
 //!
@@ -830,7 +836,8 @@ impl Table {
         self
     }
 
-    /// The same table, whose search looks for the text in `columns`.
+    /// The same table, whose search looks for the text in `columns`, its own; [`Join::searched`] looks in those of the row
+    /// a reference points at too.
     pub fn searched(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
         self.searched = columns.into_iter().map(column_name).collect();
         self
@@ -1131,7 +1138,11 @@ impl Table {
         self.key.iter().map(|column| format!("{column} = ?"))
     }
 
-    /// The column the sort key `key` orders by, if the table names one.
+    /// Whether it searches in a column, its own or of the row a reference points at.
+    fn searches(&self) -> bool {
+        !self.searched.is_empty() || self.joins.iter().any(|join| !join.searched.is_empty())
+    }
+
     /// Whether it filters by `criterion` under the key `key`.
     fn takes(&self, key: &str, criterion: &Criterion) -> bool {
         self.filters
@@ -1139,6 +1150,7 @@ impl Table {
             .any(|&(other, _, kind)| other == key && kind.takes(criterion))
     }
 
+    /// The column the sort key `key` orders by, if the table names one.
     fn sorted_by(&self, key: &str) -> Option<&'static str> {
         self.sorts
             .iter()
@@ -1186,6 +1198,7 @@ pub struct Join {
     label: &'static str,
     read_as: String,
     read_when: Option<ReadWhen>,
+    searched: Vec<&'static str>,
 }
 
 impl Join {
@@ -1205,6 +1218,7 @@ impl Join {
             label,
             read_as: label_name(table, label),
             read_when: None,
+            searched: Vec::new(),
         }
     }
 
@@ -1222,10 +1236,19 @@ impl Join {
 
     /// The same reference, whose label only the requests `allowed` gives `true` for read (#1659), as those of a user
     /// who may read the other table. For any other the label is `NULL` wherever it would be read: in the records, in
-    /// their order, in the counts of a facet and of a group, and in the search of a facet's values. The column's own
+    /// their order, in the counts of a facet and of a group, and in the search of a facet's values, and the records' search
+    /// does not look in the other table ([`searched`](Self::searched)). The column's own
     /// value, the key, is read all the same.
     pub fn read_when(mut self, allowed: fn(&PageContext<'_>) -> bool) -> Self {
         self.read_when = Some(ReadWhen(allowed));
+        self
+    }
+
+    /// The same reference, whose row the search of the records looks in too (#1828): a record is found when `columns` of
+    /// that row, the label's among them only if named, hold the text, as the members of a group by the name, the login or
+    /// the email of their user.
+    pub fn searched(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
+        self.searched = columns.into_iter().map(column_name).collect();
         self
     }
 
@@ -2131,14 +2154,19 @@ where
     }
 
     /// The conditions of `filters`, with their values bound into `values`: see [`filtered`].
-    fn filtered(&self, filters: &Filters, values: &mut Values<'_, D::Database>) -> Result<Vec<String>>
+    fn filtered(
+        &self,
+        filters: &Filters,
+        values: &mut Values<'_, D::Database>,
+        cx: &PageContext<'_>,
+    ) -> Result<Vec<String>>
     where
         String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
         i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
         f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
         bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     {
-        filtered::<D>(&self.table, filters, values)
+        filtered::<D>(&self.table, filters, values, cx)
     }
 
     /// Whether there is a record whose key is `key`, in the scope.
@@ -2514,6 +2542,7 @@ fn filtered<D: RecordsDialect>(
     table: &Table,
     filters: &Filters,
     values: &mut Values<'_, D::Database>,
+    cx: &PageContext<'_>,
 ) -> Result<Vec<String>>
 where
     String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
@@ -2523,17 +2552,29 @@ where
 {
     let mut conditions = Vec::new();
     let text = filters.text();
-    if !text.is_empty() && !table.searched.is_empty() {
+    if !text.is_empty() && table.searches() {
         let pattern = pattern(text);
-        let held: Vec<String> = table
-            .searched
-            .iter()
-            .map(|column| {
-                values.add(pattern.clone());
-                D::holds(column, "?")
-            })
-            .collect();
-        conditions.push(format!("({})", held.join(" OR ")));
+        let mut held = |column: &str| {
+            values.add(pattern.clone());
+            D::holds(column, "?")
+        };
+        let mut found: Vec<String> = table.searched.iter().map(|column| held(column)).collect();
+        for join in (table.joins.iter()).filter(|join| !join.searched.is_empty() && join.is_read(cx)) {
+            let Join { column, table, key, .. } = join;
+            let named = (join.searched.iter())
+                .map(|searched| held(&format!("{JOINED}s.{searched}")))
+                .collect::<Vec<_>>();
+            found.push(format!(
+                "{column} IN (SELECT {JOINED}s.{key} FROM {table} AS {JOINED}s WHERE {})",
+                named.join(" OR ")
+            ));
+        }
+        conditions.push(if found.is_empty() {
+            // The request may look in none of what the table searches.
+            "1 = 0".to_owned()
+        } else {
+            format!("({})", found.join(" OR "))
+        });
     }
     for (key, criterion) in filters.criteria() {
         let Some(&(_, column, kind)) = table.filters.iter().find(|(other, ..)| *other == key) else {
@@ -2685,7 +2726,7 @@ where
     async fn count(&self, filter: &Filters, cx: &PageContext<'_>) -> Result<u64> {
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(filter, &mut values)?);
+        conditions.extend(self.filtered(filter, &mut values, cx)?);
         let sql = statement::<D>(&format!(
             "SELECT COUNT(*) FROM {}{}",
             self.table.name,
@@ -2710,7 +2751,7 @@ where
         }
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(query.filter, &mut values)?);
+        conditions.extend(self.filtered(query.filter, &mut values, cx)?);
         values.add(bigint(query.count)).add(bigint(query.first));
         let sort = self.sort_of(query, cx);
         let sql = statement::<D>(
@@ -2769,7 +2810,7 @@ where
     async fn found(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Option<Vec<R>>> {
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(query.filter, &mut values)?);
+        conditions.extend(self.filtered(query.filter, &mut values, cx)?);
         let most = query
             .first
             .saturating_add(query.count)
@@ -2827,7 +2868,7 @@ where
     async fn groups(&self, filter: &Filters, grouping: &Grouping, cx: &PageContext<'_>) -> Result<Groups> {
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(filter, &mut values)?);
+        conditions.extend(self.filtered(filter, &mut values, cx)?);
         grouped::<D>(&self.pool, &self.table, conditions, values, grouping, cx).await
     }
 }
@@ -3034,7 +3075,7 @@ where
         }
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(filter, &mut values)?);
+        conditions.extend(self.filtered(filter, &mut values, cx)?);
         counted_at_once::<D>(&self.pool, &self.table, asked, &conditions, values, cx).await
     }
 }
@@ -3063,7 +3104,7 @@ where
     ) -> Result<Vec<FacetCount>> {
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.filtered(filter, &mut values)?);
+        conditions.extend(self.filtered(filter, &mut values, cx)?);
         counted::<D>(&self.pool, &self.table, key, conditions, values, term, max, rows, cx).await
     }
 }

@@ -144,9 +144,9 @@ where
     type Row = R;
     type Filter = Filters;
 
-    async fn count(&self, filter: &Filters, _cx: &PageContext<'_>) -> Result<u64> {
+    async fn count(&self, filter: &Filters, cx: &PageContext<'_>) -> Result<u64> {
         let mut values = Values::new();
-        let conditions = filtered::<D>(&self.table, filter, &mut values)?;
+        let conditions = filtered::<D>(&self.table, filter, &mut values, cx)?;
         let sql = statement::<D>(&format!(
             "SELECT COUNT(*) FROM {}{}",
             self.table.name,
@@ -164,7 +164,7 @@ where
 
     async fn rows(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Vec<R>> {
         let mut values = Values::new();
-        let conditions = filtered::<D>(&self.table, query.filter, &mut values)?;
+        let conditions = filtered::<D>(&self.table, query.filter, &mut values, cx)?;
         let sort = query.sort.and_then(|sort| {
             let column = self.table.sorted_by(&sort.key)?;
             Some((self.table.ordered::<D>(column, cx)?, sort.order))
@@ -221,7 +221,7 @@ where
         cx: &PageContext<'_>,
     ) -> Result<Vec<FacetCount>> {
         let mut values = Values::new();
-        let conditions = filtered::<D>(&self.table, filter, &mut values)?;
+        let conditions = filtered::<D>(&self.table, filter, &mut values, cx)?;
         counted::<D>(&self.pool, &self.table, key, conditions, values, "", max, rows, cx).await
     }
 
@@ -236,7 +236,7 @@ where
         cx: &PageContext<'_>,
     ) -> Result<Vec<FacetCount>> {
         let mut values = Values::new();
-        let conditions = filtered::<D>(&self.table, filter, &mut values)?;
+        let conditions = filtered::<D>(&self.table, filter, &mut values, cx)?;
         counted::<D>(&self.pool, &self.table, key, conditions, values, term, max, rows, cx).await
     }
 
@@ -251,7 +251,7 @@ where
             return Ok(None);
         }
         let mut values = Values::new();
-        let conditions = filtered::<D>(&self.table, filter, &mut values)?;
+        let conditions = filtered::<D>(&self.table, filter, &mut values, cx)?;
         counted_at_once::<D>(&self.pool, &self.table, asked, &conditions, values, cx).await
     }
 }
@@ -269,7 +269,7 @@ where
     /// Groups as [`SqlCrud`](super::SqlCrud) does, by a column the table filters by.
     async fn groups(&self, filter: &Filters, grouping: &Grouping, cx: &PageContext<'_>) -> Result<Groups> {
         let mut values = Values::new();
-        let conditions = filtered::<D>(&self.table, filter, &mut values)?;
+        let conditions = filtered::<D>(&self.table, filter, &mut values, cx)?;
         grouped::<D>(&self.pool, &self.table, conditions, values, grouping, cx).await
     }
 }

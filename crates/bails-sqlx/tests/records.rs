@@ -709,7 +709,7 @@ async fn the_records_of_sqlite_read_the_label_of_a_reference() {
     for sql in [keys::PRICE, keys::CURRENCIES] {
         sqlx::query(sql).execute(&pool).await.expect("the prices are ready");
     }
-    let currency = Join::new("currency", "currency", "name").key("code");
+    let currency = Join::new("currency", "currency", "name").key("code").searched(["name"]);
     let prices: SqlCrud<Sqlite, keys::Price> = SqlCrud::new(pool.clone(), price_table(currency.clone()));
     keys::check_labels(Arc::new(keys::Prices(prices))).await;
     let prices: SqlCrud<Sqlite, keys::Price> = SqlCrud::new(pool, price_table(currency.read_when(|_| false)));

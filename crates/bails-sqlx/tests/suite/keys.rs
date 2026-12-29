@@ -1,8 +1,8 @@
 //! The suite of the records whose keys the database does not give (#867), on every database: `tests/records.rs` runs
 //! it on SQLite, and `tests/containers.rs` on PostgreSQL. A currency's key is the code the user types; a film's cast
 //! is keyed by its actor and its film, a key of two columns, in a table without a version. A price reads the name of
-//! its currency, the label of a reference, with a join (#887). A code is keyed by one column of a type other than an
-//! integer or a text: a UUID, a date, or a value in a `SingleKey` (#911).
+//! its currency, the label of a reference, with a join (#887), and is searched by it (#1828). A code is keyed by one
+//! column of a type other than an integer or a text: a UUID, a date, or a value in a `SingleKey` (#911).
 
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -425,6 +425,16 @@ pub async fn check_labels(prices: Arc<dyn Ops>) {
     assert_eq!(named, ["tea", "cake"], "sorted by the name of the currency: {rows}");
     assert_eq!(ok(&mut t, op("count", "", None, "")).await, json!(4));
 
+    // The search looks in the names (#1828), and not in the codes, which the table does not search.
+    assert_eq!(ok(&mut t, op("rows", "", None, "FRAN")).await, json!(["cake"]));
+    assert_eq!(
+        ok(&mut t, op("rows", "currency", None, "a")).await,
+        json!(["tea", "cake"]),
+        "sorted by the name searched"
+    );
+    assert_eq!(ok(&mut t, op("count", "", None, "a")).await, json!(2));
+    assert_eq!(ok(&mut t, op("count", "", None, "usd")).await, json!(0));
+
     // The names are read of a page's rows alone, past those it skips, whatever its order (#1802).
     let past = ok(&mut t, op("records", "", Some(2), "")).await;
     assert_eq!(
@@ -486,6 +496,11 @@ pub async fn check_unread_labels(prices: Arc<dyn Ops>) {
     assert_eq!(
         ok(&mut t, op("facet", "currency", None, "")).await,
         json!([["CHF", null, 1], ["USD", null, 1], ["XXX", null, 1]])
+    );
+    assert_eq!(
+        ok(&mut t, op("rows", "", None, "FRAN")).await,
+        json!([]),
+        "the search looks in no name"
     );
     let groups = ok(&mut t, op("groups", "currency", None, "")).await;
     let mut labels = groups.as_array().unwrap().iter().map(|group| &group[1]);

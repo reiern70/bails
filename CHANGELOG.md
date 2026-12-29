@@ -25,6 +25,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - `bails-sqlx`: `SqlCrud::scope_where` keeps the records to a condition with bound values, which a request may also go
   without (#1827), as the groups a user moderates, and every group for an administrator. A write that leaves the record
   out of the condition is `Forbidden`.
+- `bails-sqlx`: `Join::searched` has the search look in the row a reference points at too (#1828), as the members of a
+  group by the name, the login or the email of their user. A request that may not read the join does not search it.
 - **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
   them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
   form sent a choice nobody had made and `required` never refused it.
