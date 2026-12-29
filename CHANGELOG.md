@@ -29,6 +29,13 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   and `app.texts()` in a task without a request (#1868).
 - In development, a panel's text that a plain key of the page or of its layout hides is logged, once, with both
   templates and the key that words it on purpose (#1869): a panel's `title` showed the layout's, and nothing said so.
+- The texts can be edited in the application (#1870):
+  - a `TextSource` whose `overrides` says so changes the texts of the others, one value or attribute at a time, where a
+    text defined twice stays a problem otherwise;
+  - `Texts::entries` lists them all, with their patterns and arguments;
+  - `AsyncTextSource` is a source that waits, as for a query, given to `TextsBuilder::async_source` and read by
+    `build_async`, and `SourceText::text` makes one of its texts from a key and a pattern;
+  - `SharedTexts`, in every request's extensions and from `App::shared_texts`, has a handler read the texts again.
 
 ## 0.2.0 (2026-12-26)
 

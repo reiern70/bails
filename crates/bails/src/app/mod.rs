@@ -248,7 +248,7 @@ use crate::session::{
 };
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::state::{PAGE_STATE_FORMAT, SPENT_MARK_FORMAT};
-use crate::text::Shelf;
+use crate::text::{SharedTexts, Shelf};
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext,
     InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, ReadSession, Resource, Result, SessionData,
@@ -467,8 +467,17 @@ impl App {
     /// read, as [`TextsBuilder::build`](crate::TextsBuilder::build) reports, or when [`Texts::check`] finds a problem
     /// in them that the texts before did not have: a key one language lacks, or a text a template uses that is
     /// missing. An application whose texts are not complete yet still takes changes that make nothing worse.
+    ///
+    /// It waits for nothing: the texts of an [`AsyncTextSource`](crate::AsyncTextSource) stay as they were last read,
+    /// until [`SharedTexts::reload`] reads them again.
     pub fn reload_texts(&self) -> Result<()> {
         self.inner.texts.reload()
+    }
+
+    /// The application's texts for a task, which reads them again with [`SharedTexts::reload`] (#1870). A handler finds
+    /// it in its request's extensions.
+    pub fn shared_texts(&self) -> SharedTexts {
+        SharedTexts(Arc::clone(&self.inner.texts))
     }
 }
 
@@ -2384,7 +2393,7 @@ impl AppBuilder {
                 })));
             page
         });
-        let texts = Shelf::new(self.texts.warning_of_hidden(self.mode == Mode::Development));
+        let texts = Arc::new(Shelf::new(self.texts.warning_of_hidden(self.mode == Mode::Development)));
         let live_reload = (self.mode == Mode::Development && self.live_reload).then(|| LiveReload::new(&texts));
         let app = App {
             inner: Arc::new(Inner {
@@ -2669,7 +2678,7 @@ pub(crate) struct Inner {
     pub(crate) veil: Option<crate::ajax::Veil>,
     /// The application's texts, which can be read again while it runs (#255); each request answers with those of its
     /// start, [`Exchange::texts`].
-    texts: Shelf,
+    texts: Arc<Shelf>,
     sessions: Sessions,
     /// The sign-ins that outlast the session (#1127).
     sign_ins: Option<SignIns>,
@@ -3313,6 +3322,7 @@ impl Inner {
             extend(&mut parts.extensions);
         }
         parts.extensions.insert(self.pusher.clone());
+        parts.extensions.insert(SharedTexts(Arc::clone(&self.texts)));
         // A path that begins with a language is the rest of it, in that language (#184).
         if let Some((language, path)) = self.url_language(parts.uri.path()) {
             parts.uri = prefix::with_path(&parts.uri, &path);

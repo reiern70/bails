@@ -8,12 +8,13 @@
 //! [`TextsBuilder::build`](super::TextsBuilder::build) reports, or [`Texts::check`] finds a problem in them that the
 //! texts on the shelf did not have: then they stay as they were, and, in development, the problem is logged.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, TryLockError};
 use std::time::Duration;
 
 use crate::clock::Instant;
 
-use super::{Files, Texts};
+use super::{Files, Loaded, Texts};
 use crate::Result;
 
 /// The application's texts, which can be read again while it runs.
@@ -21,12 +22,16 @@ pub(crate) struct Shelf {
     current: RwLock<Arc<Texts>>,
     /// What development looked at last; also held while texts are read again, so that one request reads them.
     watch: Mutex<Watch>,
+    /// How many times [`reload_async`](Self::reload_async) started.
+    started: AtomicU64,
 }
 
 /// The files of the texts' directories as development looked at them last, and when.
 struct Watch {
     seen: Files,
     looked: Option<Instant>,
+    /// The last start of [`Shelf::reload_async`] whose texts were taken (#1870).
+    taken: u64,
 }
 
 impl Shelf {
@@ -35,7 +40,12 @@ impl Shelf {
         let seen = texts.files.clone();
         Self {
             current: RwLock::new(Arc::new(texts)),
-            watch: Mutex::new(Watch { seen, looked: None }),
+            watch: Mutex::new(Watch {
+                seen,
+                looked: None,
+                taken: 0,
+            }),
+            started: AtomicU64::new(0),
         }
     }
 
@@ -55,10 +65,27 @@ impl Shelf {
     }
 
     /// Reads the texts again from their sources, and takes them unless they cannot be read or have a problem the
-    /// texts on the shelf did not have.
+    /// texts on the shelf did not have. Those of asynchronous sources are as they were when last read.
     pub(crate) fn reload(&self) -> Result<()> {
         let mut watch = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
-        self.take(&mut watch)
+        self.take(&mut watch, None)
+    }
+
+    /// As [`reload`](Self::reload), once the asynchronous sources gave their texts (#1870). The texts of a call that
+    /// started after this one, and were taken before, stay: they were read later.
+    pub(crate) async fn reload_async(&self) -> Result<()> {
+        let started = self.started.fetch_add(1, Ordering::Relaxed) + 1;
+        let Some(recipe) = self.texts().recipe.clone() else {
+            return Ok(());
+        };
+        let loaded = recipe.load().await?;
+        let mut watch = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        if watch.taken > started {
+            return Ok(());
+        }
+        self.take(&mut watch, Some(loaded))?;
+        watch.taken = started;
+        Ok(())
     }
 
     /// The files of the texts' directories as they are now, and as development looked at them last; `None` for texts
@@ -101,20 +128,22 @@ impl Shelf {
         }
         // Seen, so that texts that cannot be taken are not read again until a file changes again.
         watch.seen = files;
-        match self.take(&mut watch) {
+        match self.take(&mut watch, None) {
             Ok(()) => tracing::info!("the texts were read again, since a file of theirs changed"),
             Err(error) => tracing::warn!("a file of the texts changed, but they stay as they were: {error}"),
         }
     }
 
     /// Reads the texts again, and takes them unless they cannot be read or have a problem the texts on the shelf did
-    /// not have; `watch` gets the files they were read from.
-    fn take(&self, watch: &mut Watch) -> Result<()> {
+    /// not have; `watch` gets the files they were read from. The asynchronous sources give `loaded`, or what they gave
+    /// the texts on the shelf.
+    fn take(&self, watch: &mut Watch, loaded: Option<Loaded>) -> Result<()> {
         let texts = self.texts();
         let Some(recipe) = &texts.recipe else {
             return Ok(());
         };
-        let read = Arc::clone(recipe).read()?.warning_of_hidden(texts.warns_hidden);
+        let loaded = loaded.or_else(|| texts.loaded.clone()).unwrap_or_default();
+        let read = Arc::clone(recipe).read(loaded)?.warning_of_hidden(texts.warns_hidden);
         watch.seen.clone_from(&read.files);
         read.problems()
             .since(&texts.problems())

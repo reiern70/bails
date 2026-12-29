@@ -270,6 +270,23 @@ its directory, symbolic links resolved, and up to 4 MiB. Texts added to the buil
 with the same rule, and answers why when it does not take them, as clearing Wicket's localizer and properties caches
 would read the `.properties` again.
 
+A page where an administrator edits the texts has what it needs (#1870). `Texts::entries` lists each text with its
+language, its template, its key, its pattern and the arguments it takes, those of `form_texts` and `widget_texts` among
+them. An `AsyncTextSource` reads what they changed from a database, a row each, and its `overrides` puts the changes over
+the application's own texts, one text at a time. The handler that saved a change has the texts read again, and shows why
+when they are refused:
+
+```rust
+let texts = cx.extension::<SharedTexts>().cloned();
+if let Some(texts) = texts
+    && let Err(error) = texts.reload().await
+{
+    cx.error(error.to_string());
+}
+```
+
+Each server of a cluster reads its own texts again.
+
 Wicket's pages show a change at the next reload by hand. `AppBuilder::live_reload(true)` has Bails' pages reload by
 themselves in development: each subscribes, in its `<html>`, to the application's own topic, and its connection to
 the server (#13) looks at the files at the poll interval, at least 100 ms apart. When a template a page rendered, an
@@ -2477,7 +2494,7 @@ What the sections above do not name, in short; each name's API documentation has
 | `Image` with `srcset` | `SrcSet` and `UrlOf` as an attribute's value (#1125) |
 | `MetaDataHeaderItem.forLinkTag` | The head's links of each `LinkRel`, with `hreflang` (#1137) |
 | `JavaScriptContentHeaderItem` of a data block | `HeadItem::json`, for JSON-LD and the like (#1386) |
-| `IStringResourceLoader` | The trait `TextSource`, read again with `App::reload_texts` (#246) |
+| `IStringResourceLoader` | The traits `TextSource`, read again with `App::reload_texts` (#246), and `AsyncTextSource`, with `SharedTexts::reload` (#1870) |
 | CSP `blocking()` and `reporting()` together, embedder policy | `SecurityHeaders::csp_report_only`, `embedder_policy` (#1131, #1132) |
 | A CSP of one page | `Page::policy`, a `PagePolicy` (#1592) |
 | `XForwardedRequestWrapperFactory` | `Https::behind_proxy`, and `ClientAddress` for the browser's address (#1130) |

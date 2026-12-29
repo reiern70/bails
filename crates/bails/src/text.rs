@@ -34,6 +34,11 @@
 //! before did not have, such as a key added in one language only; then the texts stay as they were, and in development
 //! the problem is logged.
 //!
+//! An application whose administrator edits its texts lists them with [`Texts::entries`], keeps what they change, and
+//! gives it back from a [`TextSource`], or an [`AsyncTextSource`] for a database, that
+//! [overrides](TextSource::overrides) the texts it has (#1870). The handler that saved a change has them read again with
+//! the [`SharedTexts`] of its request's extensions, whose error says why a change is not taken.
+//!
 //! A text is a Fluent message, `title = Orders`, or one of its attributes, `email.placeholder`. A template's texts can
 //! refer to the application's messages and terms (`{ -brand }`). Placeables are not wrapped in Unicode isolation
 //! marks, which would end up in the page's text; `<bdi>` isolates a right-to-left name in HTML.
@@ -168,10 +173,14 @@ use crate::markup::{Element, HeadPart, Message, MessagePart, Node};
 use crate::reread::{Refused, Stamp, confined, stamp};
 use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
 
+mod entries;
 pub(crate) mod labels;
 mod reload;
+mod sources;
 
+pub use entries::TextEntry;
 pub(crate) use reload::Shelf;
+pub use sources::{AsyncTextSource, SharedTexts, SourceText, TextSource};
 
 /// The application's texts, in every language it speaks: Fluent bundles read by a [`TextsBuilder`], at startup, and
 /// again when the application reads them again ([`App::reload_texts`](crate::App::reload_texts)).
@@ -183,6 +192,8 @@ pub struct Texts {
     languages: Vec<Bundles>,
     /// What the texts were read from, to read them again (#255); none for the default.
     recipe: Option<Arc<Recipe>>,
+    /// What its asynchronous sources gave (#1870); none for the default.
+    loaded: Option<Loaded>,
     /// The files read from the recipe's directories, each with its time and size as they were just before it was read.
     files: Files,
     /// The missing texts shown by their keys and logged (#1146), each with its language.
@@ -219,6 +230,7 @@ struct Bundle {
 static NONE: Texts = Texts {
     languages: Vec::new(),
     recipe: None,
+    loaded: None,
     files: BTreeMap::new(),
     shown_missing: Mutex::new(BTreeSet::new()),
     warns_hidden: false,
@@ -844,14 +856,14 @@ impl Bundles {
 }
 
 impl Bundle {
-    /// A bundle of `language` with the messages of `inherited`, under the messages of `own`; the problems it finds,
-    /// a message defined twice in `own`, go to `problems`. The messages inherited are texts of the bundle too when
-    /// `built_in`.
+    /// A bundle of `language` with the messages of `inherited`, under the messages of `own`, under those of `changes`;
+    /// the problems it finds, a message defined twice in `own` or in one source of `changes`, go to `problems`. The
+    /// messages inherited are texts of the bundle too when `built_in`.
     fn new(
         language: &Language,
         inherited: &[Arc<FluentResource>],
         built_in: bool,
-        own: &[(Arc<FluentResource>, &str)],
+        [own, changes]: [&Resources<'_>; 2],
         problems: &mut Vec<String>,
     ) -> Self {
         let mut fluent = FluentBundle::new_concurrent(vec![language.0.clone()]);
@@ -868,14 +880,18 @@ impl Bundle {
             .collect();
         let mut keys = BTreeSet::new();
         let mut own_names = HashSet::new();
-        for (resource, origin) in own {
+        let sources = own.iter().map(|source| (source, false));
+        for ((resource, origin), changes) in sources.chain(changes.iter().map(|source| (source, true))) {
+            // A change goes over a message of any source, but its own does not define one twice.
+            let mut its_names = HashSet::new();
             crate::format::fluent::check(resource.as_ref(), origin, problems);
             for entry in resource.entries() {
                 let Some((name, id)) = entry_name(entry) else {
                     continue;
                 };
                 keys.extend(entry_keys(entry));
-                if !own_names.insert(name) {
+                let new = own_names.insert(name);
+                if !its_names.insert(name) || !(new || changes) {
                     problems.push(format!("{origin}: `{name}` is defined twice, as a message or a term"));
                 } else if let Some(other) = names.insert(name, id.clone())
                     && other != id
@@ -904,17 +920,7 @@ impl Bundle {
         if !self.keys.contains(key) {
             return Ok(None);
         }
-        let (id, attribute) = key
-            .split_once('.')
-            .map_or((key, None), |(id, attribute)| (id, Some(attribute)));
-        let Some(message) = self.fluent.get_message(id) else {
-            return Ok(None);
-        };
-        let pattern = match attribute {
-            Some(attribute) => message.get_attribute(attribute).map(|attribute| attribute.value()),
-            None => message.value(),
-        };
-        let Some(pattern) = pattern else {
+        let Some(pattern) = self.pattern(key) else {
             return Ok(None);
         };
         let args = args.map(Args::to_fluent);
@@ -1022,25 +1028,11 @@ enum Step {
     Source(Source),
     Dir(PathBuf),
     Own(Box<dyn TextSource>),
+    Async(Box<dyn AsyncTextSource>),
 }
 
-/// Where texts come from besides files and the sources added (#246): a database that translators edit, or texts per
-/// tenant. Read when the texts are built, and each time they are read again
-/// ([`App::reload_texts`](crate::App::reload_texts)).
-pub trait TextSource: Send + Sync + 'static {
-    /// The name its problems are reported under, as a file's path: `<name>/<language>.ftl, line 3, column 5`.
-    fn name(&self) -> String;
-
-    /// The languages it has texts in, such as `es` or `pt-BR`.
-    fn languages(&self) -> Result<Vec<String>>;
-
-    /// The Fluent source of the application's bundle in `language`; `None` when it has none.
-    fn application(&self, language: &str) -> Result<Option<String>>;
-
-    /// The Fluent sources of the templates' bundles in `language`, each after its template's name: `address` for
-    /// `address.html`.
-    fn templates(&self, language: &str) -> Result<Vec<(String, String)>>;
-}
+/// What the asynchronous sources of a recipe gave when they were last read, in their order.
+type Loaded = Arc<Vec<Vec<SourceText>>>;
 
 /// A Fluent source, for the application's bundle or a template's.
 #[derive(Clone)]
@@ -1050,8 +1042,24 @@ struct Source {
     /// Where it comes from, for the problems found in it: a file, or what was added.
     origin: String,
     ftl: String,
-    /// Whether it is Bails' own, under the application's.
-    built_in: bool,
+    layer: Layer,
+}
+
+/// Which texts a source's go over.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Layer {
+    /// None: they are Bails' own, under the application's.
+    BuiltIn,
+    /// Those of Bails' own.
+    Application,
+    /// Every other's (#1870).
+    Change,
+}
+
+impl Layer {
+    fn of(overrides: bool) -> Self {
+        if overrides { Self::Change } else { Self::Application }
+    }
 }
 
 impl TextsBuilder {
@@ -1063,7 +1071,7 @@ impl TextsBuilder {
             template: None,
             origin: format!("the texts added in {language}"),
             ftl: ftl.into(),
-            built_in: false,
+            layer: Layer::Application,
         }));
         self
     }
@@ -1076,7 +1084,7 @@ impl TextsBuilder {
             template: None,
             origin: format!("Bails' texts in {language}"),
             ftl: ftl.to_owned(),
-            built_in: true,
+            layer: Layer::BuiltIn,
         }));
         self
     }
@@ -1089,7 +1097,7 @@ impl TextsBuilder {
             template: Some(template.to_owned()),
             origin: format!("the texts of `{template}` added in {language}"),
             ftl: ftl.into(),
-            built_in: false,
+            layer: Layer::Application,
         }));
         self
     }
@@ -1106,11 +1114,20 @@ impl TextsBuilder {
         self
     }
 
-    /// Reads the texts of `source` when the texts are built and each time they are read again (#246). A source of at
+    /// Reads the texts of `source` when the texts are built and each time they are read again (#246). One that
+    /// [overrides](TextSource::overrides) changes the texts of the others (#1870). A source of at
     /// most 4 MiB, of a template whose name is letters, digits, `-` and `_`, is taken; any other is a problem
     /// [`build`](Self::build) reports.
     pub fn source(mut self, source: impl TextSource) -> Self {
         self.recipe.steps.push(Step::Own(Box::new(source)));
+        self
+    }
+
+    /// Reads the texts of `source`, by waiting for them, when the texts are built, with
+    /// [`build_async`](Self::build_async), and each time [`SharedTexts::reload`] reads them again (#1870). They are
+    /// taken as those of a [`source`](Self::source).
+    pub fn async_source(mut self, source: impl AsyncTextSource) -> Self {
+        self.recipe.steps.push(Step::Async(Box::new(source)));
         self
     }
 
@@ -1131,18 +1148,57 @@ impl TextsBuilder {
 
     /// The texts; an error of kind [`Internal`](ErrorKind::Internal) that lists every problem found: a file that
     /// cannot be read, a name that is not a language, a source that does not parse, a message defined twice in a
-    /// bundle, or a default language missing or without texts.
+    /// bundle, or a default language missing or without texts. An [`async_source`](Self::async_source) is one too:
+    /// [`build_async`](Self::build_async) reads it.
     pub fn build(self) -> Result<Texts> {
-        Arc::new(self.recipe).read()
+        let waits = self.recipe.steps.iter().find_map(|step| match step {
+            Step::Async(source) => Some(source.name()),
+            _ => None,
+        });
+        if let Some(name) = waits {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("cannot read the texts:\n{name}: an asynchronous source is read with `build_async`"),
+            ));
+        }
+        Arc::new(self.recipe).read(Loaded::default())
+    }
+
+    /// The texts, as [`build`](Self::build) gives them, those of the [`async_source`](Self::async_source)s too.
+    pub async fn build_async(self) -> Result<Texts> {
+        let recipe = Arc::new(self.recipe);
+        let loaded = recipe.load().await?;
+        recipe.read(loaded)
     }
 }
 
 impl Recipe {
-    /// The texts of the recipe: its sources, and those of its directories as they are now.
-    fn read(self: Arc<Self>) -> Result<Texts> {
+    /// What its asynchronous sources give now; an error that lists those that cannot be read.
+    async fn load(&self) -> Result<Loaded> {
+        let mut loaded = Vec::new();
+        let mut problems = Vec::new();
+        for step in &self.steps {
+            if let Step::Async(source) = step {
+                match source.read().await {
+                    Ok(texts) => loaded.push(texts),
+                    Err(error) => problems.push(format!("{}: {error}", source.name())),
+                }
+            }
+        }
+        if problems.is_empty() {
+            Ok(Arc::new(loaded))
+        } else {
+            Err(unreadable(&problems))
+        }
+    }
+
+    /// The texts of the recipe: its sources, those of its directories as they are now, and `loaded`, those its
+    /// asynchronous sources gave.
+    fn read(self: Arc<Self>, loaded: Loaded) -> Result<Texts> {
         let mut problems = Vec::new();
         let mut files = Files::new();
         let mut read = Vec::new();
+        let mut waited = loaded.iter();
         for step in &self.steps {
             match step {
                 Step::Source(source) => read.push(Cow::Borrowed(source)),
@@ -1156,14 +1212,21 @@ impl Recipe {
                                 template,
                                 origin: file.display().to_string(),
                                 ftl,
-                                built_in: false,
+                                layer: Layer::Application,
                             })),
                             Err(problem) => problems.push(problem),
                         }
                     }
                 }
                 Step::Own(source) => {
-                    read.extend(own_sources(source.as_ref(), &mut problems).into_iter().map(Cow::Owned))
+                    let given = own_sources(source.as_ref(), &mut problems);
+                    let layer = Layer::of(source.overrides());
+                    read.extend(checked(&source.name(), layer, given, &mut problems).map(Cow::Owned));
+                }
+                Step::Async(source) => {
+                    let given = waited.next().cloned().unwrap_or_default();
+                    let layer = Layer::of(source.overrides());
+                    read.extend(checked(&source.name(), layer, given, &mut problems).map(Cow::Owned));
                 }
             }
         }
@@ -1201,35 +1264,49 @@ impl Recipe {
         for (language, sources) in by_language {
             let mut built_in = Vec::new();
             let mut application = Vec::new();
-            let mut templates: BTreeMap<&str, Vec<(Arc<FluentResource>, &str)>> = BTreeMap::new();
+            let mut application_changes = Vec::new();
+            let mut templates: BTreeMap<&str, [Resources<'_>; 2]> = BTreeMap::new();
             for source in sources {
                 let Some(resource) = parse(source, &mut problems) else {
                     continue;
                 };
+                let changes = source.layer == Layer::Change;
                 match &source.template {
-                    None if source.built_in => built_in.push(resource),
+                    None if source.layer == Layer::BuiltIn => built_in.push(resource),
+                    None if changes => application_changes.push((resource, source.origin.as_str())),
                     None => application.push((resource, source.origin.as_str())),
-                    Some(template) => templates
-                        .entry(template.as_str())
-                        .or_default()
+                    Some(template) => templates.entry(template.as_str()).or_default()[usize::from(changes)]
                         .push((resource, source.origin.as_str())),
                 }
             }
+            let application_changes = completed(application_changes, &built_in, &application);
             let inherited: Vec<Arc<FluentResource>> = built_in
                 .iter()
-                .chain(application.iter().map(|(resource, _)| resource))
+                .chain(
+                    application
+                        .iter()
+                        .chain(&application_changes)
+                        .map(|(resource, _)| resource),
+                )
                 .map(Arc::clone)
                 .collect();
             let templates = templates
                 .into_iter()
-                .map(|(name, own)| {
+                .map(|(name, [own, changes])| {
+                    let changes = completed(changes, &[], &own);
                     (
                         name.to_owned(),
-                        Bundle::new(&language, &inherited, false, &own, &mut problems),
+                        Bundle::new(&language, &inherited, false, [&own, &changes], &mut problems),
                     )
                 })
                 .collect();
-            let application = Bundle::new(&language, &built_in, true, &application, &mut problems);
+            let application = Bundle::new(
+                &language,
+                &built_in,
+                true,
+                [&application, &application_changes],
+                &mut problems,
+            );
             languages.push(Bundles {
                 language,
                 application,
@@ -1238,10 +1315,7 @@ impl Recipe {
         }
 
         if !problems.is_empty() {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!("cannot read the texts:\n{}", problems.join("\n")),
-            ));
+            return Err(unreadable(&problems));
         }
         if let Some(default) = default
             && let Some(at) = languages.iter().position(|bundles| bundles.language == default)
@@ -1251,6 +1325,7 @@ impl Recipe {
         Ok(Texts {
             languages,
             recipe: Some(self),
+            loaded: Some(loaded),
             files,
             shown_missing: Mutex::default(),
             warns_hidden: false,
@@ -1277,6 +1352,29 @@ impl Recipe {
         }
         files
     }
+}
+
+/// The error of texts that cannot be read, which lists `problems`.
+fn unreadable(problems: &[String]) -> Error {
+    Error::new(
+        ErrorKind::Internal,
+        format!("cannot read the texts:\n{}", problems.join("\n")),
+    )
+}
+
+/// Fluent sources, each with where it comes from.
+type Resources<'r> = Vec<(Arc<FluentResource>, &'r str)>;
+
+/// The sources `changes`, in their order, each with what it leaves out of the messages it changes (#1870): those of
+/// `built_in`, of `own` over them, and of the changes before it.
+fn completed<'r>(changes: Resources<'r>, built_in: &[Arc<FluentResource>], own: &Resources<'r>) -> Resources<'r> {
+    let mut completed: Resources<'r> = Vec::new();
+    for (change, origin) in changes {
+        let under = own.iter().chain(&completed).map(|(resource, _)| resource);
+        let change = sources::over(change, built_in.iter().chain(under));
+        completed.push((change, origin));
+    }
+    completed
 }
 
 /// The most a file of texts may hold: 4 MiB.
@@ -1323,21 +1421,20 @@ fn ftl_files(dir: &Path, problems: &mut Vec<String>) -> Vec<(PathBuf, String, Op
     found
 }
 
-/// The sources of the application's `source` (#246), each named as a file of a directory would be.
-fn own_sources(source: &dyn TextSource, problems: &mut Vec<String>) -> Vec<Source> {
+/// The sources of the application's `source` (#246).
+fn own_sources(source: &dyn TextSource, problems: &mut Vec<String>) -> Vec<SourceText> {
     let name = source.name();
-    let mut found = Vec::new();
+    let mut given = Vec::new();
     let languages = match source.languages() {
         Ok(languages) => languages,
         Err(error) => {
             problems.push(format!("{name}: {error}"));
-            return found;
+            return given;
         }
     };
-    let mut given: Vec<(&str, Option<String>, String)> = Vec::new();
     for language in &languages {
         match source.application(language) {
-            Ok(Some(ftl)) => given.push((language, None, ftl)),
+            Ok(Some(ftl)) => given.push(SourceText::new(None, language, ftl)),
             Ok(None) => {}
             Err(error) => problems.push(format!("{name}/{language}.ftl: {error}")),
         }
@@ -1345,12 +1442,29 @@ fn own_sources(source: &dyn TextSource, problems: &mut Vec<String>) -> Vec<Sourc
             Ok(templates) => given.extend(
                 templates
                     .into_iter()
-                    .map(|(template, ftl)| (language.as_str(), Some(template), ftl)),
+                    .map(|(template, ftl)| SourceText::new(Some(&template), language, ftl)),
             ),
             Err(error) => problems.push(format!("{name}/{language}: {error}")),
         }
     }
-    for (language, template, ftl) in given {
+    given
+}
+
+/// The texts `given` by the source `name`, each named as a file of a directory would be, but those of a template with
+/// no name of one, or too long, which are problems.
+fn checked(
+    name: &str,
+    layer: Layer,
+    given: Vec<SourceText>,
+    problems: &mut Vec<String>,
+) -> impl Iterator<Item = Source> {
+    let mut found = Vec::new();
+    for SourceText {
+        template,
+        language,
+        ftl,
+    } in given
+    {
         let origin = match &template {
             Some(template) => format!("{name}/{language}/{template}.ftl"),
             None => format!("{name}/{language}.ftl"),
@@ -1361,15 +1475,15 @@ fn own_sources(source: &dyn TextSource, problems: &mut Vec<String>) -> Vec<Sourc
             problems.push(format!("{origin}: more than 4 MiB"));
         } else {
             found.push(Source {
-                language: language.to_owned(),
+                language,
                 template,
                 origin,
                 ftl,
-                built_in: false,
+                layer,
             });
         }
     }
-    found
+    found.into_iter()
 }
 
 /// Whether `name` can be a template's: letters, digits, `-` and `_`, at most 128.
@@ -2505,7 +2619,7 @@ title = La dirección de { -brand }
             texts.is_first_miss(&lang("en"), &format!("made-{made}"));
         }
         assert_eq!(texts.shown_missing.lock().unwrap().len(), MISSING_LOGGED);
-        let again = Arc::clone(texts.recipe.as_ref().unwrap()).read().unwrap();
+        let again = Arc::clone(texts.recipe.as_ref().unwrap()).read(Loaded::default()).unwrap();
         assert_eq!(text(&again, "en", "hint", None).unwrap(), "hint", "read again");
     }
 
