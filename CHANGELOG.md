@@ -40,6 +40,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   no `FeedbackPanel` that takes it, as one with `Notifications` alone, and the message waited on without a word.
 - An Ajax answer leaves out a row of a list that is gone once the page's data is loaded for it (#1866), as when another
   user deletes it right after the handler named it with `insert_inside` or `add_path`. The whole answer failed.
+- The documentation of `DataPage::template` says what it is for, and how to give the markup of a template that extends
+  a layout, with examples (#1867); the error of `PageContext::text` for a text it does not find names it.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
