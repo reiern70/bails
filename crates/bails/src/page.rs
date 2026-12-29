@@ -1289,6 +1289,8 @@ pub(crate) struct Going<'r> {
     /// The URL the parameters of a fresh visit write, before the URL listeners, the language and the base path; none
     /// on a version shown again, which a redirect to the page itself starts again, and when they write none.
     pub(crate) itself: Option<&'r str>,
+    /// The URL of the provider that chose the page (#1811), which would choose it again.
+    pub(crate) asked_at: Option<&'r crate::app::provider::AskedAt>,
 }
 
 impl Going<'_> {
@@ -1299,12 +1301,12 @@ impl Going<'_> {
 }
 
 impl<'r> PageContext<'r> {
-    /// The context of the page `instance`, in the request of `exchange`.
+    /// The context of the page `instance`, or of none, in the request of `exchange`.
     pub(crate) fn new(
         exchange: &'r Exchange,
         routes: &'r Routes,
         template: Option<&'static Markup>,
-        instance: InstanceId,
+        instance: impl Into<Option<InstanceId>>,
     ) -> Self {
         Self::of(
             &exchange.parts,
@@ -1313,7 +1315,7 @@ impl<'r> PageContext<'r> {
         )
         .with_routes(routes)
         .with_texts(&exchange.texts, template)
-        .of_page(Some(instance))
+        .of_page(instance.into())
     }
 
     /// The same context, of the page `instance`.
@@ -1736,7 +1738,7 @@ impl<'r> PageContext<'r> {
     /// Sends the browser to the application's [home page](crate::AppBuilder::home) instead of showing this page (#184,
     /// #296), as [`redirect`](Self::redirect) does, from where it does. `false`, with nothing done, when the
     /// application has none, where `redirect` does nothing, and when the home page is this fresh visit's page with the
-    /// same parameters.
+    /// same parameters, or the [provider](crate::PageProvider) that chose this page for the visit (#1811).
     ///
     /// The URL listener's error when one fails while it maps the home page's URL.
     #[must_use = "`false` means the browser does not go there, and the page renders"]
@@ -1812,6 +1814,13 @@ impl<'r> PageContext<'r> {
             );
             return Ok(false);
         }
+        if going.asked_at.is_some_and(|asked| asked.written == url) {
+            tracing::debug!(
+                to = route.pattern(),
+                "a page's redirect to the URL whose provider chose it is dropped"
+            );
+            return Ok(false);
+        }
         let url = crate::app::routes::with_fragment(routes.mapped(route, url)?, fragment);
         tracing::debug!(
             from = going.route.pattern(),
@@ -1864,7 +1873,8 @@ impl<'r> PageContext<'r> {
             return Ok(false);
         };
         let path_of = crate::app::security::path_of;
-        if path_of(&destination) == path_of(going.page_url) {
+        let provider = going.asked_at.map(|asked| path_of(&asked.url));
+        if [Some(path_of(going.page_url)), provider].contains(&Some(path_of(&destination))) {
             tracing::debug!("the destination is the page that would send the browser on to it, so it is dropped");
             return Ok(false);
         }

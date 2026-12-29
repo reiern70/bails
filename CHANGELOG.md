@@ -38,6 +38,11 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   empty there. A form that refuses its input, and an event that takes a component away, run `init` once more.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
+- **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
+  depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
+  page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
+  policy; its events and versions are of its own URL. A provider at `/` is the application's home page when none is
+  named. In `bails-test`, `assert_page` and `params` know the page there.
 
 ## 0.2.0 (2026-12-26)
 
