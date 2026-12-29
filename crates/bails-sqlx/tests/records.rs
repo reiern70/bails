@@ -873,3 +873,39 @@ async fn the_rows_of_a_view_of_sqlite_are_keyed_by_a_column() {
     let lines: SqlList<Sqlite, list::Line> = SqlList::new(pool, list::table("keyed_log")).keyed_by("line_id");
     list::check_keyed(Arc::new(list::Listed(lines))).await;
 }
+
+/// A record that is another owner's by the time its row goes stays, though it was in the scope before the hook.
+#[tokio::test]
+async fn a_delete_checks_the_owner_again_after_its_hook() {
+    let pool = memory(
+        "CREATE TABLE note (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, owner BIGINT NOT NULL, \
+         text TEXT NOT NULL, rank BIGINT NOT NULL)",
+    )
+    .await;
+    let table = Table::new("note").columns(["text", "rank"]);
+    let notes: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table).scope("owner", owner);
+    let notes = notes.before_delete(|connection, id, _cx| {
+        Box::pin(async move {
+            sqlx::query("UPDATE note SET owner = 2 WHERE id = ? AND text = 'given'")
+                .bind(id)
+                .execute(connection)
+                .await
+                .or_failed()?;
+            Ok(())
+        })
+    });
+    let notes: Arc<dyn Ops> = Arc::new(notes);
+    let mut ana = suite::tester(&notes, Some(1));
+    assert_eq!(suite::run(&mut ana, suite::insert("given", 1)).await, json!(1));
+    assert_eq!(suite::run(&mut ana, suite::insert("kept", 1)).await, json!(2));
+    assert_eq!(
+        suite::run(&mut ana, suite::keyed("delete", 1, 1)).await,
+        json!("Changed")
+    );
+    assert_eq!(suite::run(&mut ana, suite::keyed("delete", 2, 1)).await, json!("Done"));
+    assert_eq!(
+        suite::run(&mut ana, suite::op("rows")).await,
+        json!([1]),
+        "nothing of the delete refused is written"
+    );
+}

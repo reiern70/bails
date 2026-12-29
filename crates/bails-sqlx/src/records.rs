@@ -2259,7 +2259,8 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
 
     /// The same records, whose deletes run `hook` in their transaction before the record's row goes (#1830), as it
     /// deletes the rows that point at it. It runs only for a record that is there, in the scopes and at the version the
-    /// delete names. Its errors are as those of [`after_save`](Self::after_save), [`Written::Refused`] here. In place of
+    /// delete names; the delete then checks the version and the columns of [`scope`](Self::scope) again, but no
+    /// [condition](Self::scope_where), which may look at the rows the hook deleted. Its errors are as those of [`after_save`](Self::after_save), [`Written::Refused`] here. In place of
     /// a hook they had.
     pub fn before_delete<F>(mut self, hook: F) -> Self
     where
@@ -3822,9 +3823,9 @@ where
             }
             Ok::<_, Error>((conditions, values))
         };
-        let mut scopes = &*self.scopes;
+        let mut scopes = self.scopes.to_vec();
         if let Some(hook) = &self.before_delete {
-            let (conditions, values) = at_version(scopes)?;
+            let (conditions, values) = at_version(&scopes)?;
             if !self.is_there(&mut transaction, &conditions, values).await? {
                 drop(transaction);
                 return self.written(0, key, cx).await;
@@ -3832,10 +3833,11 @@ where
             if let Err(error) = hook.run(&mut transaction, key, cx).await {
                 return refused_with::<D>(&self.table, error).map(|_| Written::Refused);
             }
-            // The record was in them, and the rows the hook deleted may have been what kept it there.
-            scopes = &[];
+            // The record met the conditions, and the rows the hook deleted may have been why. The columns are of its own
+            // row, so the delete checks them itself.
+            scopes.retain(|scope| scope.column().is_some());
         }
-        let (conditions, values) = at_version(scopes)?;
+        let (conditions, values) = at_version(&scopes)?;
         let delete = match (self.table.marked, versioning) {
             (None, _) => format!("DELETE FROM {}", self.table.name),
             (Some(marked), Versioning::Column(version)) => {
