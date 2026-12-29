@@ -1151,7 +1151,11 @@ struct Panel<T, P: Records> {
     look: Arc<WidgetLook<T>>,
     master: Option<Arc<MasterOf<T>>>,
     permits: Arc<Permits>,
+    permits_record: Option<Arc<PermitsRecord<P::Row>>>,
 }
+
+/// What a panel asks before it edits or deletes one record ([`Crud::permits_record`]).
+type PermitsRecord<R> = dyn Fn(Write, &R) -> bool + Send + Sync;
 
 /// What a panel asks before it creates, edits or deletes a record ([`Crud::permits`]).
 type Permits = dyn Fn(Write) -> bool + Send + Sync;
@@ -1224,6 +1228,7 @@ where
                 look: Arc::new(WidgetLook::default()),
                 master: None,
                 permits: Arc::new(|_| true),
+                permits_record: None,
             },
             parts: PhantomData,
         }
@@ -1627,6 +1632,40 @@ impl<T, P: Records, K> Crud<T, P, K> {
         self
     }
 
+    /// The same panel, which edits or deletes a record only when `permits` says so of it, for the request being answered,
+    /// besides what [`permits`](Self::permits) says of all (#1834): the row of another shows no «Edit» or no «Delete»,
+    /// and the events that would open its dialog, save it or delete it are refused. It is asked of the record as the
+    /// records hold it, read again before a save or a delete, never as the form changed it, and not of a new one.
+    ///
+    /// ```
+    /// # use antilia_widgets::crud::{Crud, Records, Write};
+    /// # struct User { id: u64, is_admin: bool }
+    /// # fn signed_in() -> Option<u64> { None }
+    /// # fn users<T: 'static, P: Records<Row = User>>(crud: Crud<T, P>) -> Crud<T, P> {
+    /// crud.permits_record(|write, user: &User| match write {
+    ///     Write::Delete => !user.is_admin && signed_in() != Some(user.id),
+    ///     _ => !user.is_admin,
+    /// })
+    /// # }
+    /// ```
+    pub fn permits_record(mut self, permits: impl Fn(Write, &P::Row) -> bool + Send + Sync + 'static) -> Self
+    where
+        P::Row: 'static,
+    {
+        let permits: Arc<PermitsRecord<P::Row>> = Arc::new(permits);
+        let of_row = Arc::clone(&permits);
+        self.panel.table = self.panel.table.withhold(move |row: &P::Row, mut actions| {
+            for act in [Act::Edit, Act::Delete] {
+                if !of_row(act.write(), row) {
+                    actions = actions.hide(act.action());
+                }
+            }
+            actions
+        });
+        self.panel.permits_record = Some(permits);
+        self
+    }
+
     /// The form's fields `ids` write the key of the record, for records whose key the user writes: they take input on a
     /// new record and are disabled on one edited.
     pub fn key_fields(mut self, ids: impl IntoIterator<Item = &'static str>) -> Self {
@@ -1969,6 +2008,9 @@ where
         let Some((key, Versioned { record, version })) = found else {
             return gone(cx, crud);
         };
+        if !self.permitted_of(act.write(), &record) {
+            return Err(not_permitted());
+        }
         let name = self.name_of(&record);
         let panel = self.crud_mut(state)?;
         let opened = (act == Act::Edit && self.on_edit.is_some()).then(|| record.clone());
@@ -2043,6 +2085,13 @@ where
             close_edit(self.crud_mut(state)?, cx, crud);
             return gone(cx, crud);
         };
+        if let Some(key) = &editing.key
+            && !self
+                .permits_stored(write, &parse_key::<P>(key)?, &within(&master, cx.page_context()))
+                .await?
+        {
+            return Err(not_permitted());
+        }
         let saved = self
             .records
             .save_record(&editing.draft, version, &within(&master, cx.page_context()))
@@ -2087,6 +2136,23 @@ where
         Ok(())
     }
 
+    /// Whether the application permits `write` of `record`, as the records hold it: [`Crud::permits_record`].
+    fn permitted_of(&self, write: Write, record: &P::Row) -> bool {
+        self.permits_record
+            .as_ref()
+            .is_none_or(|permits| permits(write, record))
+    }
+
+    /// The same of the record whose id is `key`, read again when the application says it of each record; true for one
+    /// gone, which the write itself tells of.
+    async fn permits_stored(&self, write: Write, key: &P::Id, cx: &PageContext<'_>) -> Result<bool> {
+        if self.permits_record.is_none() {
+            return Ok(true);
+        }
+        let stored = self.records.find_record(key, cx).await?;
+        Ok(stored.is_none_or(|stored| self.permitted_of(write, &stored.record)))
+    }
+
     /// Deletes the record the dialog asked about: see [Saving and deleting](self#saving-and-deleting).
     async fn remove(&self, state: &mut T, cx: &mut EventContext<'_>, crud: &ComponentPath) -> Result<()> {
         let panel = self.crud_mut(state)?;
@@ -2100,9 +2166,11 @@ where
         let key = parse_key::<P>(&deleting.key)?;
         let written = match self.master(state, cx).await? {
             Some(master) => {
-                self.records
-                    .delete_record(&key, deleting.version, &within(&master, cx.page_context()))
-                    .await?
+                let within = within(&master, cx.page_context());
+                if !self.permits_stored(Write::Delete, &key, &within).await? {
+                    return Err(not_permitted());
+                }
+                self.records.delete_record(&key, deleting.version, &within).await?
             }
             None => Written::Gone,
         };

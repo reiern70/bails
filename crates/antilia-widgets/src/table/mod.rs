@@ -252,6 +252,9 @@ type Actions<S, R> = Vec<(Cow<'static, str>, Box<ActionHandler<S, R>>)>;
 /// What [`AntiliaTable::on_not_found_action`] runs.
 type NotFoundHandler<S, R> = dyn Fn(&mut S, &str, &str, Option<&R>, &mut EventContext<'_>) + Send + Sync;
 
+/// What [`AntiliaTable::withhold`] adds to the actions of a row.
+type WithheldFn<R> = dyn Fn(&R, RowActions) -> RowActions + Send + Sync;
+
 /// What [`AntiliaTable::row_actions`] asks of each row.
 type RowActionsFn<R> = dyn Fn(&R) -> RowActions + Send + Sync;
 
@@ -1049,6 +1052,8 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     actions: Actions<S, R>,
     not_found: Option<Box<NotFoundHandler<S, R>>>,
     row_actions: Option<Box<RowActionsFn<R>>>,
+    /// What a component adds to the actions of a row, besides those of `row_actions`.
+    withheld: Option<Box<WithheldFn<R>>>,
     confirmations: Vec<(Cow<'static, str>, Confirmation<R>)>,
     look: WidgetLook<S>,
     navigating: Navigating<S>,
@@ -1081,6 +1086,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             actions: Vec::new(),
             not_found: None,
             row_actions: None,
+            withheld: None,
             confirmations: Vec::new(),
             look: WidgetLook::default(),
             navigating: Navigating::default(),
@@ -1125,6 +1131,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             actions: self.actions,
             not_found: self.not_found,
             row_actions: self.row_actions,
+            withheld: self.withheld,
             confirmations: self.confirmations,
             look: self.look,
             navigating: self.navigating,
@@ -1668,10 +1675,22 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
 
     /// The actions left out of `row` and disabled on it.
     fn actions_of(&self, row: &R) -> RowActions {
-        self.row_actions
+        let actions = self
+            .row_actions
             .as_ref()
             .map(|actions| actions(row))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        match &self.withheld {
+            Some(withheld) => withheld(row, actions),
+            None => actions,
+        }
+    }
+
+    /// The same table, whose actions of a row are those `withheld` makes of its [`row_actions`](Self::row_actions): a
+    /// component's own, which that then leaves alone.
+    pub(crate) fn withhold(mut self, withheld: impl Fn(&R, RowActions) -> RowActions + Send + Sync + 'static) -> Self {
+        self.withheld = Some(Box::new(withheld));
+        self
     }
 }
 

@@ -120,6 +120,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `Written::Refused`, or as the error of an `after_save` or a `before_delete` of `SqlCrud`. To do: `Written::Refused` holds
   a `Refusal` now, so match `Written::Refused(_)` and give `Written::Refused(Refusal::default())`; a `Refusal` written
   with its fields takes `reason: None`; `Written` is no longer `Copy`, nor are it, `Saved` and `Refusal` `Eq` and `Hash`.
+- **Bails Widgets**: `Crud::permits_record` says of each record whether it may be edited or deleted (#1834), as an
+  administrator's or the user's own: its row has no such action, and the panel asks again, of the record as it is
+  stored, before it writes. `permits` says it of all of them.
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and

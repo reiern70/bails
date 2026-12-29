@@ -453,6 +453,26 @@ pub fn keeps_the_last(products: Products) -> Products {
 }
 ```
 
+## What the user may write
+
+`Crud::permits` says which writes the user may do at all: without `Write::Create` there is no «New». What hangs on the
+record is `Crud::permits_record`'s: the row of a record it refuses has no «Edit», or no «Delete», and an event made by
+hand gets nowhere, as the panel asks it again of the record as the database holds it, before each write.
+
+```rust
+use antilia_widgets::crud::{Records, Write};
+
+/// A product without a price yet can be deleted, one for sale only edited.
+pub fn sold_stay<P: Records<Row = Product>>(panel: Crud<View, P>) -> Crud<View, P> {
+    panel.permits_record(|write, product: &Product| match write {
+        Write::Delete => product.price.is_none(),
+        _ => true,
+    })
+}
+```
+
+The records a user may not even see are the scope's, above.
+
 ## What the panel announces
 
 Once it wrote a record, the panel announces it to the whole page (#185): a `Changed` of the records' type, `Added` or
