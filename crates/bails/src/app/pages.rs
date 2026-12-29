@@ -462,6 +462,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 base: exchange.base_path.as_ref(),
                 route,
                 itself: None,
+                asked_at: None,
             });
             let page = load::<P>(state, &cx).await?;
             if let Some(url) = sent(&going) {
@@ -1511,6 +1512,7 @@ async fn start_of<P: DataPage>(
         base: exchange.base_path.as_ref(),
         route,
         itself: itself.as_deref(),
+        asked_at: exchange.asked_at.as_ref(),
     });
     let state = P::init(params, &cx).await?;
     if let Some(url) = sent(&going) {
@@ -1605,6 +1607,7 @@ impl<P: DataPage> Opens for Opening<P> {
                     base: exchange.base_path.as_ref(),
                     route,
                     itself: None,
+                    asked_at: None,
                 });
                 let page = load::<P>(state, &cx).await?;
                 let seen = match sent(&going) {
