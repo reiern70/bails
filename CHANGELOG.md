@@ -29,6 +29,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   group by the name, the login or the email of their user. A request that may not read the join does not search it.
 - `bails-sqlx`: `Table::unlisted` names the columns the list does not read, such as an email's body or a secret's value
   (#1829), which only a record found by its key has.
+- `bails-sqlx`: the feature `derive` turns on `sqlx`'s derives, as `#[derive(FromRow)]`, and `SqlResultExt` gives the
+  error of a statement of your own as Bails' own (#1831): `sqlx::query(…).execute(&pool).await.or_failed()?`.
 - **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
   them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
   form sent a choice nobody had made and `required` never refused it.
