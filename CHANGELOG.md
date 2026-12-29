@@ -29,6 +29,14 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   group by the name, the login or the email of their user. A request that may not read the join does not search it.
 - `bails-sqlx`: `Table::unlisted` names the columns the list does not read, such as an email's body or a secret's value
   (#1829), which only a record found by its key has.
+- `bails-sqlx`: the feature `derive` turns on `sqlx`'s derives, as `#[derive(FromRow)]`, and `SqlResultExt` gives the
+  error of a statement of your own as Bails' own (#1831): `sqlx::query(…).execute(&pool).await.or_failed()?`.
+- `bails-sqlx`: `SqlCrud::after_save` and `SqlCrud::before_delete` take a hook that writes the rows of other tables in
+  the record's transaction, with its id (#1830), as the moderators of a room. What the hook breaks, or refuses, leaves
+  nothing written.
+- `bails-sqlx`: on PostgreSQL, the groups by a month or a year no longer sort all the rows on disk (#1821).
+- `bails-sqlx`: `SqlList::keyed_by("order_id")` keys the rows of a view by a column of whole numbers that tells them
+  apart, in place of their number, so a sort or a search no longer numbers millions of rows first (#1820).
 - **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
   them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
   form sent a choice nobody had made and `required` never refused it.

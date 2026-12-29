@@ -73,6 +73,29 @@
 //! A store or a backing logs a warning when its pool may go on in the clear to another machine because no mode was
 //! chosen. Where the network is trusted, `sslmode=disable` or `ssl-mode=DISABLED` says so, and there is no warning.
 //!
+//! # Statements of your own
+//!
+//! `sqlx` comes re-exported, for the statements a page runs itself: the feature `derive` turns on its derives, as
+//! `#[derive(FromRow)]`, and [`SqlResultExt::or_failed`] gives a statement's error as Bails' own. The code a derive
+//! writes names the crate `sqlx`, so the application has it among its dependencies too, without any feature; Cargo
+//! takes the one version for both:
+//!
+//! ```toml
+//! bails-sqlx = { version = "0.2", features = ["derive", "sqlite"] }
+//! sqlx = { version = "0.9", default-features = false }
+//! ```
+//!
+//! ```
+//! use bails_sqlx::sqlx::FromRow;
+//!
+//! #[derive(FromRow)]
+//! struct Note {
+//!     id: i64,
+//!     #[sqlx(default)]
+//!     text: Option<String>,
+//! }
+//! ```
+//!
 //! # The tables
 //!
 //! The states are kept in one table, `bails_state` unless the application names another ([`DatabaseStore::table`]):
@@ -280,6 +303,7 @@ mod backing;
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
 mod counted;
 mod dialect;
+mod failed;
 #[cfg(feature = "sqlite")]
 mod odd_values;
 #[cfg(any(feature = "sqlite", feature = "postgres", feature = "mysql"))]
@@ -328,6 +352,7 @@ pub use dialect::Postgres;
 #[cfg(feature = "sqlite")]
 pub use dialect::Sqlite;
 pub use dialect::{Dialect, SessionSaving, SessionTaking, Spending, SpentStatements};
+pub use failed::SqlResultExt;
 #[cfg(feature = "sqlite")]
 pub use odd_values::{Held, OddValues, Stored};
 pub use sql::Sql;
