@@ -27,6 +27,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - A text can be read in the language of somebody else than who sent the request, as an email in its reader's:
   `Texts::text_in(&language, key, &args)`, of `cx.texts()` in a handler, `current::request()`'s `texts()` in a service,
   and `app.texts()` in a task without a request (#1868).
+- In development, a panel's text that a plain key of the page or of its layout hides is logged, once, with both
+  templates and the key that words it on purpose (#1869): a panel's `title` showed the layout's, and nothing said so.
 
 ## 0.2.0 (2026-12-26)
 

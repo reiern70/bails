@@ -2384,7 +2384,7 @@ impl AppBuilder {
                 })));
             page
         });
-        let texts = Shelf::new(self.texts);
+        let texts = Shelf::new(self.texts.warning_of_hidden(self.mode == Mode::Development));
         let live_reload = (self.mode == Mode::Development && self.live_reload).then(|| LiveReload::new(&texts));
         let app = App {
             inner: Arc::new(Inner {

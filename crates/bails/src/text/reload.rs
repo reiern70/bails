@@ -114,7 +114,7 @@ impl Shelf {
         let Some(recipe) = &texts.recipe else {
             return Ok(());
         };
-        let read = Arc::clone(recipe).read()?;
+        let read = Arc::clone(recipe).read()?.warning_of_hidden(texts.warns_hidden);
         watch.seen.clone_from(&read.files);
         read.problems()
             .since(&texts.problems())

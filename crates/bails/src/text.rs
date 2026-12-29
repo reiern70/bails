@@ -106,6 +106,11 @@
 //! bundle, the key is tried first after the component's path from that template's component, its segments joined by
 //! `-`, then alone: `form-name-required`, then `required`, for `required` at `form:name`.
 //!
+//! So a plain key of the page, or of its layout, hides the same key of every panel in it: `title` of `layout.ftl` goes
+//! before `title` of `polls.ftl`. In [`Mode::Development`](crate::Mode::Development) that is logged, once, with both
+//! templates (#1869). A panel for any page has keys that no page uses for its own, `polls-title`; and a page that words
+//! a panel's text on purpose names it after the panel's path, which is not logged.
+//!
 //! A template that extends a layout (#36) has the texts of its layouts too, after its own, as a Wicket page has those
 //! of the pages it extends: `home.html`, which extends `layout.html`, looks a text up in `home`, then in `layout`, for
 //! the markup of either file. So a layout can write `<title><bails:message key="title"/></title>` and leave the
@@ -182,6 +187,10 @@ pub struct Texts {
     files: Files,
     /// The missing texts shown by their keys and logged (#1146), each with its language.
     shown_missing: Mutex<BTreeSet<(String, String)>>,
+    /// Whether a template's text that another template's hides is logged (#1869), as in development.
+    warns_hidden: bool,
+    /// Those logged, each by its template and key, and by the template that hides it.
+    hidden: Mutex<BTreeSet<(String, String)>>,
 }
 
 /// How many missing texts are logged, so that keys made at run time fill neither the log nor the memory.
@@ -212,6 +221,8 @@ static NONE: Texts = Texts {
     recipe: None,
     files: BTreeMap::new(),
     shown_missing: Mutex::new(BTreeSet::new()),
+    warns_hidden: false,
+    hidden: Mutex::new(BTreeSet::new()),
 };
 
 impl Texts {
@@ -606,6 +617,7 @@ impl Texts {
                 format!("`{key}` is not the key of a text: a Fluent identifier, with an attribute after a `.`"),
             ));
         }
+        let asked = key;
         let candidates = scope.candidates(path, key);
         let requested = self.languages.iter().position(|bundles| bundles.language == *language);
         let order = requested.into_iter().chain((requested != Some(0)).then_some(0));
@@ -623,11 +635,68 @@ impl Texts {
                     None => None,
                 };
                 if let Some(text) = bundle.format(key, filled.as_ref().or(args), locale)? {
+                    if self.warns_hidden {
+                        self.warn_hidden(bundles, scope, &candidates, (*template, key.as_str()), asked);
+                    }
                     return Ok(Some(text));
                 }
             }
         }
         Ok(None)
+    }
+
+    /// The same texts, which log each text of a template that the plain key of another template around it hides
+    /// (#1869), when `warns`: what an application in development does.
+    pub(crate) fn warning_of_hidden(mut self, warns: bool) -> Self {
+        self.warns_hidden = warns;
+        self
+    }
+
+    /// Logs, once, that the text `asked`, found in `bundles` as the `found` of `candidates`, is not the one of a
+    /// template further in, a panel's, since a template around it, the page's or its layout's, has the same key with no
+    /// path before it (#1869). Under the path to the component, as `polls-title`, the outer template words the text on
+    /// purpose, and nothing is logged.
+    fn warn_hidden(
+        &self,
+        bundles: &Bundles,
+        scope: &Scope,
+        candidates: &[(Option<&str>, String)],
+        found: (Option<&str>, &str),
+        asked: &str,
+    ) {
+        let (Some(outer), true) = (found.0, found.1 == asked) else {
+            return;
+        };
+        let Some(depth) = scope.depth(outer) else {
+            return;
+        };
+        let hidden = candidates.iter().find_map(|(template, key)| {
+            let inner = (*template).filter(|inner| *inner != outer)?;
+            let further_in = scope.depth(inner).is_some_and(|at| at > depth);
+            let has = || {
+                bundles
+                    .templates
+                    .get(inner)
+                    .is_some_and(|bundle| bundle.keys.contains(key))
+            };
+            (further_in && has()).then_some((inner, key))
+        });
+        let Some((inner, key)) = hidden else {
+            return;
+        };
+        let mut logged = self.hidden.lock().unwrap_or_else(PoisonError::into_inner);
+        if logged.len() >= MISSING_LOGGED || !logged.insert((format!("{inner} {key}"), outer.to_owned())) {
+            return;
+        }
+        drop(logged);
+        let own_key = candidates
+            .iter()
+            .find(|(template, key)| *template == Some(outer) && key != asked)
+            .map_or(asked, |(_, key)| key.as_str());
+        tracing::warn!(
+            "the text `{key}` of `{inner}` is not shown: `{outer}`, around it, has a text `{asked}` too, which goes \
+             first; give one of the two another key or, to word it in `{outer}` on purpose, name it `{own_key}` there"
+        );
     }
 
     /// `args`, those of the text `outer`, each [`Text`] among them looked up and formatted as `outer` is (#364).
@@ -1184,6 +1253,8 @@ impl Recipe {
             recipe: Some(self),
             files,
             shown_missing: Mutex::default(),
+            warns_hidden: false,
+            hidden: Mutex::default(),
         })
     }
 
@@ -1843,6 +1914,14 @@ impl Scope {
                 .extend(bundles_of(child).into_iter().map(|name| (name.into(), depth)));
         }
         self.push(std::ptr::eq(parent, child));
+    }
+
+    /// The depth of the first component, from the page down, that renders the template `name` or one that extends it.
+    fn depth(&self, name: &str) -> Option<usize> {
+        self.owners
+            .iter()
+            .find(|(owner, _)| owner == name)
+            .map(|(_, depth)| *depth)
     }
 
     /// Where the text `key` of the component at `path` is looked for, in order: in the bundle of each template the

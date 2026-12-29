@@ -1973,6 +1973,10 @@ thanks = Thank you for writing, { $name }!
 
 From [`examples/guestbook/texts/en/guestbook.ftl`](../examples/guestbook/texts/en/guestbook.ftl).
 
+As in Wicket, the page's texts, and its layout's, go before those of a panel in it, so a page can word a panel's text its
+own way: `polls-title` for the `title` of the panel `polls`. A plain `title` of the page or the layout goes before it
+too, which is seldom meant: development logs it (#1869). Give the panel a key that no page uses for its own.
+
 `<wicket:message key="title"/>` is `<bails:message key="title">Guestbook</bails:message>`, whose content only
 previews the template. A tag's `wicket:message="placeholder:search.hint,title:search.title"` is
 `bails:message-placeholder="search-hint" bails:message-title="search-title"`, one attribute each (#242): on a plain
