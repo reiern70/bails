@@ -140,6 +140,16 @@ impl DataPage for OrdersPage {
                     .collect();
                 Answer::json(&json!({ "customer": page.customer, "page": number, "rows": rows }))
             })
+            .with_resource_async(
+                "total",
+                |_params: &Params, page: &mut View, cx: &ResourceContext<'_>| {
+                    Box::pin(async move {
+                        tokio::task::yield_now().await;
+                        let total: u32 = page.data().iter().map(|order| order.total).sum();
+                        Answer::json(&json!({ "of": cx.path().as_str(), "total": total }))
+                    })
+                },
+            )
             .handle(ORDERS),
             export: WithUrl {
                 attribute: "href",
@@ -224,6 +234,17 @@ async fn a_component_answers_json_from_its_pages_state_and_data() {
         ] })
     );
     assert!(rows.header(SET_COOKIE).is_none());
+}
+
+#[tokio::test]
+async fn a_component_answers_with_what_its_handler_waited_for() {
+    let mut tester = Tester::new(app(Mode::Development));
+    tester.start::<OrdersPage>(CustomerId { id: 42 }).await;
+
+    let url = attribute(&tester, "orders", "data-rows-url").replace("orders.rows", "orders.total");
+    let total = tester.fetch_url(url).await;
+    assert_eq!(total.status(), StatusCode::OK);
+    assert_eq!(total.json::<Value>(), json!({ "of": "orders", "total": 150 }));
 }
 
 #[tokio::test]

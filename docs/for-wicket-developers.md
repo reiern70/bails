@@ -75,7 +75,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `renderHead(IHeaderResponse)`, `PackageResourceReference` | `Component::head`, `Asset`, `asset!("panel.css")` next to the code (#255) |
 | `getHeaderContributorListeners()`, `setHeaderResponseDecorator` | `AppBuilder::head`, `AppBuilder::head_decorator` |
 | `getResourceBundles()`, `ResourceBundleReference` | `AppBuilder::bundle` with a `Bundle`, `AppBuilder::bundling` |
-| `IResource`, `AbstractAjaxBehavior` callbacks | `Resource`, `ComponentExt::with_resource` |
+| `IResource`, `AbstractAjaxBehavior` callbacks | `Resource`, `ComponentExt::with_resource`, `with_resource_async` for one that waits (#1860) |
 | `AjaxDownloadBehavior` | `EventContext::download` with a `Download`, `ComponentExt::on_downloaded`, `on_download_failed` |
 | `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
 | `DataTable`, `SortableDataProvider`, `FilterToolbar` | `bails::table::DataTable`, `DataProvider`, `Toolbar::Filters` |
