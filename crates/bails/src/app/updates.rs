@@ -643,7 +643,7 @@ fn there<S>(root: &dyn Component<S>, state: &S, path: &ComponentPath) -> Result<
 /// Where a walk to a component ends.
 enum Reached<'a, S> {
     /// Nowhere the page shows: a component on the way is hidden, or an enclosure the component sits in, or one on the
-    /// way does (#158); or there is no component there and the target is lenient.
+    /// way does (#158); or there is no component there and the target is lenient, or a row that is gone (#1866).
     Nowhere,
     /// The component.
     Leaf(Leaf<'a, S>),
@@ -835,6 +835,12 @@ impl<S> Way<'_, S> {
         for ((id, goals), child) in ids.iter().zip(groups).zip(children) {
             match child {
                 Some(child) => self.clone().child(component, (markup, at), id, &child, goals, found),
+                None if goals.iter().any(|goal| !goal.target.lenient) && holds_rows(component, markup, self.state) => {
+                    tracing::debug!(
+                        "the Ajax answer names the row `{id}` of `{at}`, which is gone, so it leaves the row out"
+                    );
+                    nowhere(&goals, found);
+                }
                 None => {
                     for goal in goals {
                         found(goal.index, goal.missing());
@@ -949,6 +955,22 @@ impl Goal<'_> {
             ),
         ))
     }
+}
+
+/// Whether the children of `component`, at `markup`, are rows the data gives, which another request may have taken away
+/// (#1866), as those of a [`ListView`](crate::ListView): the component does not know their ids beforehand, and each has
+/// the markup of a row, not one of its own id. So has a component that holds none now, as an empty list.
+fn holds_rows<S>(component: &dyn Component<S>, markup: &Markup, state: &S) -> bool {
+    if component.child_ids(markup).is_some() {
+        return false;
+    }
+    let mut own = false;
+    // The first child tells: the error stops the walk.
+    let _ = component.for_each_child(markup, state, &mut |id, child| {
+        own = child.markup().id() == id;
+        Err(Error::new(ErrorKind::Internal, "seen"))
+    });
+    !own
 }
 
 /// The walk to each of `goals` ends where the page shows nothing.

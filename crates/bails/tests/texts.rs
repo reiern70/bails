@@ -506,7 +506,8 @@ async fn a_page_without_a_template_finds_the_application_s_texts_as_it_starts() 
         .await;
     tester
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
-        .assert_contains("no text `heading` for the component at `` in en");
+        .assert_contains("no text `heading` for the component at `` in en")
+        .assert_contains("when the page implements `DataPage::template`");
 }
 
 #[tokio::test]

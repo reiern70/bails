@@ -146,7 +146,8 @@ pub trait Page: Send + Sync + 'static {
         None
     }
 
-    /// The template of the page's root, whose texts [`PageContext::text`] finds before the application's (#261).
+    /// The template of the page's root, whose texts [`PageContext::text`] finds before the application's (#261): see
+    /// [`DataPage::template`].
     fn template() -> Option<&'static Markup> {
         None
     }
@@ -345,7 +346,27 @@ pub trait DataPage: Send + Sync + 'static {
         None
     }
 
-    /// The template of the page's root, whose texts [`PageContext::text`] finds before the application's (#261).
+    /// The template of the page's root, whose texts [`PageContext::text`] finds before the application's (#261) in
+    /// [`init`](Self::init) and [`load`](Self::load), where the page has no components yet that would name it. A page
+    /// that asks for none there needs no `template`; without it, `cx.text` finds the application's texts alone.
+    ///
+    /// The struct of the template gives its markup, with `()` for each of its components, as the markup needs none:
+    ///
+    /// ```
+    /// use bails::{Markup, Template, template};
+    ///
+    /// #[template("tests/templates/visits.html")]
+    /// struct VisitsView;
+    ///
+    /// fn template() -> Option<&'static Markup> {
+    ///     Some(<VisitsView<(), (), ()> as Template>::markup())
+    /// }
+    /// # assert!(template().is_some());
+    /// ```
+    ///
+    /// The struct of a template that extends a layout has the layout's struct first, which has its own components: for
+    /// a `CalendarView` with two components in a `Layout` with three, `CalendarView<Layout<(), (), ()>, (), ()>`
+    /// (#1867). A layout without components takes no place.
     fn template() -> Option<&'static Markup> {
         None
     }
@@ -1439,14 +1460,20 @@ impl<'r> PageContext<'r> {
         if let Some(template) = self.template {
             scope.enter(template);
         }
-        texts.find(
-            self.language,
-            self.locale,
-            &scope,
-            &crate::ComponentPath::root(),
-            key,
-            args,
-        )
+        let path = crate::ComponentPath::root();
+        let found = texts.find(self.language, self.locale, &scope, &path, key, args);
+        match found {
+            // It may be a text of the page's template (#1867).
+            Err(error) if self.template.is_none() && self.instance.is_some() => Err(crate::Error::new(
+                error.kind(),
+                format!(
+                    "{}. The texts of the page's template are found in `init` and `load` when the page implements \
+                     `DataPage::template`",
+                    error.message()
+                ),
+            )),
+            found => found,
+        }
     }
 
     /// The same context, which writes the URLs of the application's pages with `routes` (#296).

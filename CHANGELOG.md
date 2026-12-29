@@ -46,6 +46,12 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - A page that takes events without a session, with `StatelessEvents`, keeps what Serde skips in the state its `init` made
   for the event's handler and for its components' resources (#1864): the token of a link in a `#[serde(skip)]` field was
   empty there. A form that refuses its input, and an event that takes a component away, run `init` once more.
+- In development, a page that shows no message left by `EventContext::message_on_next_page` logs a warning (#1865): it has
+  no `FeedbackPanel` that takes it, as one with `Notifications` alone, and the message waited on without a word.
+- An Ajax answer leaves out a row of a list that is gone once the page's data is loaded for it (#1866), as when another
+  user deletes it right after the handler named it with `insert_inside` or `add_path`. The whole answer failed.
+- The documentation of `DataPage::template` says what it is for, and how to give the markup of a template that extends
+  a layout, with examples (#1867); the error of `PageContext::text` for a text it does not find names it.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
 - A text can be read in the language of somebody else than who sent the request, as an email in its reader's:

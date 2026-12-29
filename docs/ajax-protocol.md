@@ -398,7 +398,9 @@ then `download`.
 
 The server (#10) answers an event whose handler adds components, moves the focus, calls a function, or is an Ajax
 behavior (`ComponentExt::on`) with `state`, `url` when the page changed, and those `updates`, the `head` items of the
-components they render, `focus` and `append`: the rest of the page stays as it is.
+components they render, `focus` and `append`: the rest of the page stays as it is. A row of a list the
+handler named that is gone once the page's data is loaded for the answer, as another user deleted it, is left out
+(#1866).
 
 A handler may also ask for a call that follows the browser to the next page it shows (#63,
 `EventContext::call_on_next_page`), such as a notification of what it did. An answer that keeps the page makes it with
