@@ -220,6 +220,13 @@ pub trait RecordsDialect: Dialect {
     /// The period of the date or moment of `column`, as text: `YYYY-MM` or `YYYY`.
     fn period(column: &str, period: Period) -> String;
 
+    /// The first moment of the period of the date or moment of `column`, where the database groups many rows by it sooner
+    /// than by the text of [`period`](Self::period), which gives its text too (#1821): see [`grouped`].
+    fn period_start(column: &str, period: Period) -> Option<String> {
+        let _ = (column, period);
+        None
+    }
+
     /// The date or moment of `column`, whose numbers count them as `counted`, as [`day`](Self::day) compares it. Only
     /// SQLite holds a number in a column of dates.
     fn counted(column: &str, counted: Counted) -> String {
@@ -445,6 +452,13 @@ impl RecordsDialect for crate::Postgres {
             Period::Month => format!("to_char({column}, 'YYYY-MM')"),
             Period::Year => format!("to_char({column}, 'YYYY')"),
         }
+    }
+
+    fn period_start(column: &str, period: Period) -> Option<String> {
+        Some(match period {
+            Period::Month => format!("date_trunc('month', {column})"),
+            Period::Year => format!("date_trunc('year', {column})"),
+        })
     }
 
     /// Wrong values, broken constraints, a view's `CHECK OPTION`, and what a trigger raises.
@@ -3314,6 +3328,18 @@ where
              ORDER BY {order}, {GROUPED_BY} ASC",
             D::text(GROUPED_BY),
             inner = inner_order,
+        )
+    } else if let Some((period, start)) =
+        period.and_then(|period| Some((period, D::period_start(&table.dated::<D>(column), period)?)))
+    {
+        // PostgreSQL cannot tell how many values an expression has, expects as many as the column's, and sorts all the
+        // rows on disk before it groups them (#1821). Of a column of a `UNION ALL` it expects 200, and hashes them, in
+        // several processes; the second half gives no row.
+        format!(
+            "SELECT {} AS {GROUP}, NULL AS {GROUP_LABEL}, {measures} FROM (SELECT *, {start} AS {GROUPED_BY} \
+             FROM {name}{rows} UNION ALL SELECT *, {start} FROM {name} WHERE 1 = 0) AS {GROUPED} \
+             GROUP BY {GROUPED_BY} ORDER BY {GROUPED_BY} DESC LIMIT ?",
+            D::period(GROUPED_BY, period),
         )
     } else {
         // A period is a text already, and MySQL takes it as grouped by only as it is.

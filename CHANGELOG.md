@@ -34,6 +34,7 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - `bails-sqlx`: `SqlCrud::after_save` and `SqlCrud::before_delete` take a hook that writes the rows of other tables in
   the record's transaction, with its id (#1830), as the moderators of a room. What the hook breaks, or refuses, leaves
   nothing written.
+- `bails-sqlx`: on PostgreSQL, the groups by a month or a year no longer sort all the rows on disk (#1821).
 - `bails-sqlx`: `SqlList::keyed_by("order_id")` keys the rows of a view by a column of whole numbers that tells them
   apart, in place of their number, so a sort or a search no longer numbers millions of rows first (#1820).
 - **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
