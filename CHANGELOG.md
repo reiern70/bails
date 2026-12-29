@@ -79,6 +79,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   password or terms to accept: it redirects to the page of that step and gives `Checked::Owes`, and nobody is signed in
   until that page does it. `Credentials::stay` tells that page whether the user asked to stay signed in. To do: nothing,
   as a check may still give `Option<String>`.
+- `AppBuilder::module_session::<S>("name")` keeps a type of a module's own in the session (#1875), beside the
+  application's and the other modules', read and changed as those: `cx.session::<S>()`. Bails writes **session format 7**
+  for it, which 0.2.0 does not read. To do, only where servers of both versions run at once: deploy first with
+  `session_format(6)`, then without; `docs/hosting.md` says how.
 
 ## 0.2.0 (2026-12-26)
 

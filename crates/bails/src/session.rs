@@ -38,6 +38,32 @@
 //! let app = App::builder().session::<Visit>().build();
 //! ```
 //!
+//! A module that several applications use, or one part of a large one, keeps what is its own in a type of its own,
+//! which the others need not know (#1875): the application gives it a name with
+//! [`AppBuilder::module_session`](crate::AppBuilder::module_session), and it is read and changed as the application's
+//! own, by its type. It lives and ends with the session.
+//!
+//! ```
+//! use bails::{AppBuilder, EventContext, Result};
+//! use serde::{Deserialize, Serialize};
+//!
+//! /// Who gave the right password and still owes a code.
+//! #[derive(Default, Serialize, Deserialize)]
+//! struct Owed {
+//!     user: Option<String>,
+//! }
+//!
+//! /// What the application calls to have the module.
+//! pub fn two_factor(app: AppBuilder) -> AppBuilder {
+//!     app.module_session::<Owed>("two-factor")
+//! }
+//!
+//! fn ask_for_code(cx: &mut EventContext<'_>, user: &str) -> Result<()> {
+//!     cx.session::<Owed>()?.user = Some(user.to_owned());
+//!     Ok(())
+//! }
+//! ```
+//!
 //! Rendering does not read it: a page shows its state and its data, and its [`load`](crate::DataPage::load) reads
 //! from the session what the page shows.
 //!
@@ -417,7 +443,7 @@ struct Kept {
     expires: Instant,
 }
 
-/// Whether `session` is the record of a session that holds none of the application's data; not when it does not read up
+/// Whether `session` is the record of a session that holds no data of the application or its modules; not when it does not read up
 /// to there. The store asks it under the lock of all its sessions, so it reads whether there are data and not the data,
 /// however many they are.
 fn is_blank(session: &[u8]) -> bool {
@@ -428,7 +454,10 @@ fn is_blank(session: &[u8]) -> bool {
         return false;
     };
     let mut fields = Reader { format, rest };
-    (1..=SESSION_FORMAT).contains(&format) && matches!(fields.read::<UpToData>(1), Ok((_, _, _, None)))
+    (1..=SESSION_FORMAT).contains(&format)
+        && matches!(fields.read::<UpToData>(1), Ok((_, _, _, None)))
+        // The number of the modules that keep data (#1875).
+        && matches!(fields.read::<usize>(7), Ok(0))
 }
 
 impl MemorySessions {
@@ -881,20 +910,16 @@ impl<S: SessionData> Deref for SessionGuard<'_, S> {
     type Target = S;
 
     fn deref(&self) -> &S {
-        self.session
-            .data
-            .as_ref()
-            .and_then(|data| data.as_any().downcast_ref())
+        let mut data = self.session.data.iter();
+        data.find_map(|(_, data)| data.as_any().downcast_ref())
             .expect("the guard was made for the session's data")
     }
 }
 
 impl<S: SessionData> DerefMut for SessionGuard<'_, S> {
     fn deref_mut(&mut self) -> &mut S {
-        self.session
-            .data
-            .as_mut()
-            .and_then(|data| data.as_any_mut().downcast_mut())
+        let mut data = self.session.data.iter_mut();
+        data.find_map(|(_, data)| data.as_any_mut().downcast_mut())
             .expect("the guard was made for the session's data")
     }
 }
@@ -926,32 +951,111 @@ impl SessionType {
     pub(crate) fn is<S: SessionData>(&self) -> bool {
         self.id == TypeId::of::<S>()
     }
+}
 
-    /// The application's type `ty`, when it is `S`; an error of kind [`Internal`](ErrorKind::Internal) otherwise.
-    fn check<S: SessionData>(ty: Option<Self>) -> Result<Self> {
-        let Some(ty) = ty else {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                "the application keeps no session data: give it its type with `AppBuilder::session`",
-            ));
-        };
-        if !ty.is::<S>() {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!(
-                    "the application's session data is `{}`, not `{}`",
-                    ty.name,
-                    type_name::<S>()
-                ),
-            ));
+/// The application's types of session data: its own, and its modules', each under its name (#1875).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SessionTypes {
+    pub(crate) own: Option<SessionType>,
+    modules: Arc<[(&'static str, SessionType)]>,
+}
+
+/// Whose data of a session: the application's own for `None`, or the module's of a name (#1875).
+type Owner = Option<&'static str>;
+
+impl SessionTypes {
+    /// # Panics
+    ///
+    /// When two modules share a name, or a type is given twice.
+    pub(crate) fn new(own: Option<SessionType>, modules: Vec<(&'static str, SessionType)>) -> Self {
+        let mut kept: Vec<(&'static str, SessionType)> = Vec::new();
+        for (name, ty) in modules {
+            if kept.iter().any(|(other, known)| *other == name && known.id == ty.id) {
+                continue;
+            }
+            assert!(
+                kept.iter().all(|(other, _)| *other != name),
+                "two modules keep session data under the name `{name}`: see `AppBuilder::module_session`"
+            );
+            assert!(
+                own.iter()
+                    .chain(kept.iter().map(|(_, known)| known))
+                    .all(|known| known.id != ty.id),
+                "the session data `{}` of the module `{name}` is the application's or another module's too: see \
+                 `AppBuilder::module_session`",
+                ty.name
+            );
+            kept.push((name, ty));
         }
-        Ok(ty)
+        Self {
+            own,
+            modules: kept.into(),
+        }
+    }
+
+    /// Whose data `S` is; an error of kind [`Internal`](ErrorKind::Internal) when it is nobody's.
+    pub(crate) fn owner<S: SessionData>(&self) -> Result<Owner> {
+        if self.own.is_some_and(|ty| ty.is::<S>()) {
+            return Ok(None);
+        }
+        if let Some((name, _)) = self.modules.iter().find(|(_, ty)| ty.is::<S>()) {
+            return Ok(Some(name));
+        }
+        let message = match self.own {
+            Some(ty) => format!(
+                "the application's session data is `{}`, not `{}`",
+                ty.name,
+                type_name::<S>()
+            ),
+            None => "the application keeps no session data: give it its type with `AppBuilder::session`".to_owned(),
+        };
+        Err(Error::new(ErrorKind::Internal, message))
+    }
+}
+
+/// The encoded data of a session, as its record keeps it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct KeptData {
+    /// The application's own; `None` when it is the default.
+    own: Option<Vec<u8>>,
+    /// The modules' by their names, in their order (#1875), without those that are the default.
+    modules: Vec<(String, Vec<u8>)>,
+}
+
+impl KeptData {
+    pub(crate) fn of(&self, owner: Owner) -> Option<&[u8]> {
+        match owner {
+            None => self.own.as_deref(),
+            Some(name) => {
+                let mut modules = self.modules.iter();
+                modules.find(|(other, _)| other == name).map(|(_, data)| &**data)
+            }
+        }
+    }
+
+    fn set(&mut self, owner: Owner, data: Option<Vec<u8>>) {
+        let Some(name) = owner else {
+            self.own = data;
+            return;
+        };
+        let place = self.modules.binary_search_by(|(other, _)| other.as_str().cmp(name));
+        match (place, data) {
+            (Ok(place), Some(data)) => self.modules[place].1 = data,
+            (Ok(place), None) => drop(self.modules.remove(place)),
+            (Err(place), Some(data)) => self.modules.insert(place, (name.to_owned(), data)),
+            (Err(_), None) => {}
+        }
+    }
+
+    fn len(&self) -> usize {
+        let modules = self.modules.iter().map(|(_, data)| data.len());
+        self.own.as_ref().map_or(0, Vec::len) + modules.sum::<usize>()
     }
 }
 
 /// The language and the encoded data of the session's record `saved`, as the store keeps it, for the session
 /// listeners (#181); `None` when it does not read, or is of a newer format than this version reads (#233).
-pub(crate) fn saved_parts(saved: &[u8]) -> Option<(Option<Language>, Option<Vec<u8>>)> {
+pub(crate) fn saved_parts(saved: &[u8]) -> Option<(Option<Language>, KeptData)> {
     match Record::decode(saved, SESSION_FORMAT) {
         Read::Known(record, _) => Some((record.language.as_deref().and_then(Language::parse), record.data)),
         Read::Newer(_) | Read::Unreadable(_) => None,
@@ -1007,13 +1111,14 @@ impl<S: SessionData> AnyData for S {
 /// - 5: how the server slows the session down (#419), besides.
 /// - 6: the messages and values kept for the next page the browser shows (#278), besides; a format before it keeps
 ///   none.
+/// - 7: the data of the application's modules (#1875), besides; a format before it keeps none.
 ///
 /// A release that brings a new format is deployed in two steps on several servers (see
 /// [rolling deploys](self#rolling-deploys)): with [`AppBuilder::session_format`](crate::AppBuilder::session_format)
 /// pinned to 2 until every server runs the version that reads 3, then without the pin. While it is pinned to 2, no
 /// destination is remembered: [`EventContext::intercept`](crate::EventContext::intercept) and its kin send the browser
 /// to their page, and the page it was going to is forgotten.
-pub const SESSION_FORMAT: u8 = 6;
+pub const SESSION_FORMAT: u8 = 7;
 
 /// The most messages and values a session keeps for the next page the browser shows (#278).
 pub(crate) const NEXT_PAGE_VALUES: usize = 64;
@@ -1022,7 +1127,7 @@ pub(crate) const NEXT_PAGE_VALUES: usize = 64;
 /// values kept for the next page.
 #[derive(PartialEq)]
 pub(crate) struct ReadByLoad {
-    data: Option<Vec<u8>>,
+    data: KeptData,
     next: Vec<(String, serde_json::Value)>,
 }
 
@@ -1040,7 +1145,8 @@ struct NextValue {
 }
 
 /// A session as its store keeps it: its fields, each with the format it came in, are written and read by
-/// [`encode`](Self::encode) and [`decode`](Self::decode), in the order they came.
+/// [`encode`](Self::encode) and [`decode`](Self::decode), in the order they came, but the modules' data, which follow
+/// the application's so that [`is_blank`] finds them.
 #[derive(Clone, Debug, PartialEq)]
 struct Record {
     /// When it was first kept, in milliseconds since the Unix epoch: for its absolute timeout.
@@ -1049,8 +1155,8 @@ struct Record {
     seen: u64,
     /// The language the user chose.
     language: Option<String>,
-    /// The application's data; `None` when it is the default.
-    data: Option<Vec<u8>>,
+    /// The application's data, and its modules' (#1875).
+    data: KeptData,
     /// The calls kept for the next page the browser shows (#63), as JSON; `None` when there are none.
     calls: Option<String>,
     /// The ids of the download tickets the session spent (#179), each with when the ticket expires, in milliseconds
@@ -1070,8 +1176,7 @@ struct Record {
 }
 
 impl Record {
-    /// The record as a store keeps it (#233): the number of `format`, one byte, then the fields of that format, in the
-    /// order they came, each encoded with `postcard`. A field newer than `format` is left out.
+    /// The record as a store keeps it (#233): the number of `format`, one byte, then the fields of that format, each encoded with `postcard`. A field newer than `format` is left out.
     fn encode(&self, format: u8) -> Result<Bytes> {
         debug_assert!((1..=SESSION_FORMAT).contains(&format), "format {format}");
         let mut fields = Writer {
@@ -1081,7 +1186,8 @@ impl Record {
         fields.write(1, &self.created)?;
         fields.write(1, &self.seen)?;
         fields.write(1, &self.language)?;
-        fields.write(1, &self.data)?;
+        fields.write(1, &self.data.own)?;
+        fields.write(7, &self.data.modules)?;
         fields.write(1, &self.calls)?;
         fields.write(1, &self.spent)?;
         fields.write(2, &self.client)?;
@@ -1114,7 +1220,10 @@ impl Record {
             created: fields.read(1)?,
             seen: fields.read(1)?,
             language: fields.read(1)?,
-            data: fields.read(1)?,
+            data: KeptData {
+                own: fields.read(1)?,
+                modules: fields.read(7)?,
+            },
             calls: fields.read(1)?,
             spent: fields.read(1)?,
             client: fields.read(2)?,
@@ -1177,7 +1286,7 @@ const SPENT_LIMIT: usize = 64;
 
 /// The session of the request being answered.
 pub(crate) struct RequestSession {
-    ty: Option<SessionType>,
+    types: SessionTypes,
     /// The id the browser sent, in its cookie, signed with the application's secret (#236).
     sent: Option<SessionId>,
     /// Whether the session's id is the one sent: the store keeps a record of it that lives, or kept none, as its cookie
@@ -1199,8 +1308,8 @@ pub(crate) struct RequestSession {
     left_alone: bool,
     /// Whether the request brought the session's cookie, of a store in the browser.
     carried: bool,
-    /// The data, once a context asked for it.
-    data: Option<Box<dyn AnyData>>,
+    /// The data a context asked for, of the application and of its modules.
+    data: Vec<(Owner, Box<dyn AnyData>)>,
     /// The language the user chose.
     language: Option<Language>,
     /// The style of the session's pages (#245).
@@ -1247,9 +1356,9 @@ pub(crate) struct RequestSession {
 
 impl RequestSession {
     /// A session with a new id, which the request may adopt the sent one in place of.
-    fn new(ty: Option<SessionType>, carried: bool) -> Self {
+    fn new(types: SessionTypes, carried: bool) -> Self {
         Self {
-            ty,
+            types,
             id: SessionId::generate(),
             sent: None,
             adopted: false,
@@ -1259,7 +1368,7 @@ impl RequestSession {
             stored_format: 0,
             left_alone: false,
             carried,
-            data: None,
+            data: Vec::new(),
             language: None,
             style: None,
             slowdown: crate::slowdown::Slowdown::default(),
@@ -1388,7 +1497,7 @@ impl RequestSession {
         self.renew();
         self.logged_out = true;
         self.stored = None;
-        self.data = None;
+        self.data.clear();
         self.language = None;
         self.style = None;
         self.slowdown = crate::slowdown::Slowdown::default();
@@ -1570,49 +1679,55 @@ impl RequestSession {
     /// The bytes of the application's data of the session as the store would keep it now, 0 for none or the default:
     /// what the debug bar of an application in development shows (#184). Data the request changed is encoded again.
     pub(crate) fn data_size(&self) -> usize {
-        match &self.data {
-            Some(data) => data.kept().ok().flatten().map_or(0, |bytes| bytes.len()),
-            None => self
-                .stored
-                .as_ref()
-                .and_then(|record| record.data.as_ref())
-                .map_or(0, Vec::len),
+        self.kept_data().map_or(0, |data| data.len())
+    }
+
+    /// The data as the store would keep it now: what the request read is encoded again, for it may have changed.
+    fn kept_data(&self) -> Result<KeptData> {
+        let mut kept = self
+            .stored
+            .as_ref()
+            .map(|record| record.data.clone())
+            .unwrap_or_default();
+        for (owner, data) in &self.data {
+            kept.set(*owner, data.kept()?);
         }
+        Ok(kept)
     }
 
     /// What a page's load reads of the session, as it is now (#1697).
     pub(crate) fn read_by_load(&self) -> Result<ReadByLoad> {
-        let data = match &self.data {
-            Some(data) => data.kept()?,
-            None => self.stored.as_ref().and_then(|record| record.data.clone()),
-        };
         let next = self.next.iter().map(|next| (next.key.clone(), next.value.clone()));
         Ok(ReadByLoad {
-            data,
+            data: self.kept_data()?,
             next: next.collect(),
         })
     }
 
-    /// The data, as `S`: decoded from what the store keeps the first time it is asked for, or the default.
-    fn data<S: SessionData>(&mut self) -> Result<&mut S> {
-        let ty = SessionType::check::<S>(self.ty)?;
-        let data = self.data.get_or_insert_with(|| {
-            let stored = self.stored.as_ref().and_then(|record| record.data.as_deref());
-            let data = stored.map_or_else(S::default, |bytes| {
-                postcard::from_bytes(bytes).unwrap_or_else(|error| {
-                    tracing::debug!(
-                        "the session's data no longer fits `{}`, so it starts anew: {error}",
-                        ty.name
-                    );
-                    S::default()
-                })
-            });
-            Box::new(data) as Box<dyn AnyData>
+    /// Decodes the data `S` from what the store keeps the first time it is asked for, or makes the default.
+    fn read_data<S: SessionData>(&mut self) -> Result<()> {
+        let owner = self.types.owner::<S>()?;
+        if self.data.iter().any(|(other, _)| *other == owner) {
+            return Ok(());
+        }
+        let stored = self.stored.as_ref().and_then(|record| record.data.of(owner));
+        let data = stored.map_or_else(S::default, |bytes| {
+            postcard::from_bytes(bytes).unwrap_or_else(|error| {
+                tracing::debug!(
+                    "the session's data no longer fits `{}`, so it starts anew: {error}",
+                    type_name::<S>()
+                );
+                S::default()
+            })
         });
-        Ok(data
-            .as_any_mut()
-            .downcast_mut()
-            .expect("the data is of the application's type"))
+        self.data.push((owner, Box::new(data)));
+        Ok(())
+    }
+
+    /// Takes `data` as the application's own, in place of what the session has.
+    fn set_own_data(&mut self, data: Box<dyn AnyData>) {
+        self.data.retain(|(owner, _)| owner.is_some());
+        self.data.push((None, data));
     }
 }
 
@@ -1804,7 +1919,7 @@ impl SessionCell {
     pub(crate) fn data<S: SessionData>(&self) -> Result<SessionGuard<'_, S>> {
         self.mark_read();
         let mut session = self.borrow()?;
-        session.data::<S>()?;
+        session.read_data::<S>()?;
         Ok(SessionGuard {
             session,
             data: PhantomData,
@@ -1815,7 +1930,7 @@ impl SessionCell {
 /// What the application does with sessions: where it keeps them, their type and their timeouts.
 pub(crate) struct Sessions {
     pub(crate) store: Box<dyn SessionStore>,
-    pub(crate) ty: Option<SessionType>,
+    pub(crate) types: SessionTypes,
     pub(crate) idle: Duration,
     pub(crate) absolute: Duration,
     /// The application's secrets the session id's cookie is signed with (#236): the current one, which signs, then
@@ -1974,7 +2089,7 @@ impl Sessions {
     pub(crate) async fn open(&self, headers: &HeaderMap) -> (RequestSession, Result<()>) {
         let sent = self.sent(headers);
         let carried = cookie(headers, self.data_cookie()).filter(|value| !value.is_empty());
-        let mut session = RequestSession::new(self.ty, carried.is_some());
+        let mut session = RequestSession::new(self.types.clone(), carried.is_some());
         let Some(sent) = sent else {
             return (session, Ok(()));
         };
@@ -2122,10 +2237,7 @@ impl Sessions {
         }
         let stored = session.stored.as_ref();
         let (data, language, style, slowdown, calls, next, client, destination) = if kept {
-            let data = match &session.data {
-                Some(data) => data.kept()?,
-                None => stored.and_then(|record| record.data.clone()),
-            };
+            let data = session.kept_data()?;
             let language = session.language.as_ref().map(ToString::to_string);
             let style = session.style.as_ref().map(ToString::to_string);
             let slowdown = Some(session.slowdown).filter(crate::slowdown::Slowdown::is_slowing);
@@ -2170,7 +2282,7 @@ impl Sessions {
                 false => stored.and_then(|record| record.destination.clone()),
             };
             (
-                stored.and_then(|record| record.data.clone()),
+                stored.map(|record| record.data.clone()).unwrap_or_default(),
                 stored.and_then(|record| record.language.clone()),
                 stored.and_then(|record| record.style.clone()),
                 stored.and_then(|record| record.slowdown),
@@ -2188,6 +2300,11 @@ impl Sessions {
         let slowdown = slowdown.filter(|_| self.format >= 5);
         // Nor before 6 what is kept for the next page (#278).
         let next = next.filter(|_| self.format >= 6);
+        // Nor before 7 the modules' data (#1875).
+        let mut data = data;
+        if self.format < 7 {
+            data.modules.clear();
+        }
         let spent: Vec<(u64, [u8; 16])> = session
             .spent
             .iter()
@@ -2197,7 +2314,7 @@ impl Sessions {
         // What the store keeps for the session's id: nothing yet for a new one.
         let kept_now = session.stored.as_ref().filter(|_| !session.moved());
         closing.drop_carried = session.carried && kept_now.is_none() && !session.left_alone;
-        let nothing = data.is_none()
+        let nothing = data == KeptData::default()
             && language.is_none()
             && style.is_none()
             && slowdown.is_none()
@@ -2228,7 +2345,8 @@ impl Sessions {
                 destination,
             };
             let changed = kept_now.is_none_or(|kept| {
-                kept.data != record.data
+                kept.data.own != record.data.own
+                    || (self.format >= 7 && kept.data.modules != record.data.modules)
                     || kept.language != record.language
                     || kept.style.as_ref().filter(|_| self.format >= 4) != record.style.as_ref()
                     || kept.slowdown.filter(|_| self.format >= 5) != record.slowdown
@@ -2411,7 +2529,10 @@ impl Sessions {
 /// A request's session, for the tests of the contexts.
 #[cfg(test)]
 pub(crate) fn for_tests<S: SessionData>() -> SessionCell {
-    SessionCell::new(RequestSession::new(Some(SessionType::of::<S>()), false))
+    SessionCell::new(RequestSession::new(
+        SessionTypes::new(Some(SessionType::of::<S>()), Vec::new()),
+        false,
+    ))
 }
 
 fn header(value: &str) -> Result<HeaderValue> {
@@ -2506,13 +2627,21 @@ mod tests {
         );
     }
 
+    /// The data of a session that holds `own` of the application's, and none of a module.
+    fn own(own: Option<Vec<u8>>) -> KeptData {
+        KeptData {
+            own,
+            modules: Vec::new(),
+        }
+    }
+
     /// The record of a session that holds `data` of the application's.
     fn kept(data: Option<Vec<u8>>) -> Bytes {
         let record = Record {
             created: 0,
             seen: 0,
             language: None,
-            data,
+            data: own(data),
             calls: None,
             spent: Vec::new(),
             client: None,
@@ -2532,7 +2661,7 @@ mod tests {
                     let blank = data.is_none();
                     let record = Record {
                         language: language.clone(),
-                        data,
+                        data: own(data),
                         ..fixture(SESSION_FORMAT)
                     };
                     assert_eq!(is_blank(&record.encode(format).unwrap()), blank, "format {format}");
@@ -2540,18 +2669,26 @@ mod tests {
             }
         }
 
-        assert!(is_blank(&[SESSION_FORMAT, 0, 0, 0, 0]), "what follows is not read");
+        assert!(is_blank(&[SESSION_FORMAT, 0, 0, 0, 0, 0]), "what follows is not read");
         let others: [&[u8]; 6] = [
             &[],
             &[0],
             &[0, 0, 0, 0, 0],
             &[SESSION_FORMAT, 0xff],
-            &[SESSION_FORMAT, 0, 0, 0],
+            &[SESSION_FORMAT, 0, 0, 0, 0],
             &[SESSION_FORMAT + 1, 0, 0, 0, 0],
         ];
         for other in others {
             assert!(!is_blank(other), "{other:?}");
         }
+    }
+
+    #[test]
+    fn a_session_with_data_of_a_module_alone_is_not_blank() {
+        let mut record = fixture(SESSION_FORMAT);
+        record.data.own = None;
+        assert!(!is_blank(&record.encode(SESSION_FORMAT).unwrap()));
+        assert!(is_blank(&record.encode(6).unwrap()), "format 6 keeps none");
     }
 
     #[tokio::test]
@@ -2691,16 +2828,12 @@ mod tests {
         let cell = for_tests::<Visit>();
 
         assert_eq!(*cell.data::<Visit>().unwrap(), Visit::default());
-        assert_eq!(
-            cell.lock().data.as_ref().unwrap().kept().unwrap(),
-            None,
-            "nothing to keep"
-        );
+        assert_eq!(cell.lock().kept_data().unwrap(), KeptData::default(), "nothing to keep");
 
         cell.data::<Visit>().unwrap().visits += 1;
 
         assert_eq!(cell.data::<Visit>().unwrap().visits, 1);
-        assert!(cell.lock().data.as_ref().unwrap().kept().unwrap().is_some());
+        assert!(cell.lock().kept_data().unwrap().own.is_some());
     }
 
     #[test]
@@ -2716,7 +2849,7 @@ mod tests {
             "{error}"
         );
 
-        let none = SessionCell::new(RequestSession::new(None, false));
+        let none = SessionCell::new(RequestSession::new(SessionTypes::default(), false));
         let error = none.data::<Visit>().unwrap_err();
         assert!(error.message().contains("AppBuilder::session"), "{error}");
     }
@@ -2733,10 +2866,14 @@ mod tests {
         assert!(cell.data::<Visit>().is_ok());
     }
 
+    fn types() -> SessionTypes {
+        SessionTypes::new(Some(SessionType::of::<Visit>()), Vec::new())
+    }
+
     fn sessions() -> Sessions {
         Sessions {
             store: Box::new(MemorySessionStore::new()),
-            ty: Some(SessionType::of::<Visit>()),
+            types: types(),
             idle: HOUR,
             absolute: HOUR * 12,
             secrets: vec![[7; 32]],
@@ -2759,8 +2896,8 @@ mod tests {
     }
 
     /// A session whose id the request brought, its cookie saying whether the store `kept` a record of it.
-    fn brought(ty: Option<SessionType>, kept: bool) -> RequestSession {
-        let mut session = RequestSession::new(ty, false);
+    fn brought(types: SessionTypes, kept: bool) -> RequestSession {
+        let mut session = RequestSession::new(types, false);
         let id = SessionId::generate();
         session.sent = Some(id.clone());
         session.adopt(SentId { id, kept, key: 0 });
@@ -2770,7 +2907,7 @@ mod tests {
     #[test]
     fn a_session_with_nothing_to_keep_is_not_written() {
         let sessions = sessions();
-        let session = brought(sessions.ty, false);
+        let session = brought(sessions.types.clone(), false);
 
         let closing = sessions.closing(&session, true).unwrap();
 
@@ -2785,7 +2922,7 @@ mod tests {
             created: 0,
             seen,
             language: Some("es".into()),
-            data: None,
+            data: KeptData::default(),
             calls: None,
             spent: Vec::new(),
             client: None,
@@ -2794,7 +2931,7 @@ mod tests {
             slowdown: None,
             next: None,
         };
-        let mut session = brought(sessions.ty, true);
+        let mut session = brought(sessions.types.clone(), true);
         session.language = Language::parse("es");
         session.stored_format = SESSION_FORMAT;
 
@@ -2825,7 +2962,7 @@ mod tests {
             created,
             seen,
             language: None,
-            data: None,
+            data: KeptData::default(),
             calls: None,
             spent: Vec::new(),
             client: None,
@@ -2842,7 +2979,7 @@ mod tests {
 
     #[test]
     fn a_download_ticket_is_spent_once_until_it_expires() {
-        let mut session = brought(None, false);
+        let mut session = brought(SessionTypes::default(), false);
         let (one, two) = ([1; 16], [2; 16]);
 
         assert!(session.spend(one, 2_000, 1_000));
@@ -2854,7 +2991,7 @@ mod tests {
 
     #[test]
     fn a_session_keeps_the_last_spent_tickets_alone() {
-        let mut session = brought(None, false);
+        let mut session = brought(SessionTypes::default(), false);
         let id = |n: usize| {
             let mut id = [0; 16];
             id[..8].copy_from_slice(&(n as u64).to_be_bytes());
@@ -2872,13 +3009,13 @@ mod tests {
     #[test]
     fn a_spent_ticket_is_kept_whatever_the_answer_and_forgotten_once_it_expires() {
         let sessions = sessions();
-        let mut session = brought(sessions.ty, true);
+        let mut session = brought(sessions.types.clone(), true);
         session.language = Language::parse("es");
         session.stored = Some(Record {
             created: 0,
             seen: 1_000,
             language: Some("en".into()),
-            data: None,
+            data: KeptData::default(),
             calls: None,
             spent: Vec::new(),
             client: None,
@@ -2916,7 +3053,7 @@ mod tests {
             panic!("a record kept is kept empty");
         };
         let record = known(&bytes);
-        assert!(record.spent.is_empty() && record.language.is_none() && record.data.is_none());
+        assert!(record.spent.is_empty() && record.language.is_none() && record.data == KeptData::default());
         assert!(closing.kept && !closing.send_id);
     }
 
@@ -2926,7 +3063,7 @@ mod tests {
             created: 0,
             seen: now_millis(),
             language: Some("en".into()),
-            data: None,
+            data: KeptData::default(),
             calls: None,
             spent: Vec::new(),
             client: None,
@@ -2940,7 +3077,7 @@ mod tests {
     #[test]
     fn a_destination_refused_as_it_fails_is_kept_and_the_newest_stands() {
         let sessions = sessions();
-        let mut session = brought(sessions.ty, true);
+        let mut session = brought(sessions.types.clone(), true);
         session.found = true;
         session.stored_format = SESSION_FORMAT;
         session.stored = Some(with_destination(Some("/older")));
@@ -2975,7 +3112,7 @@ mod tests {
     #[test]
     fn a_failed_request_that_remembered_for_a_kept_answer_keeps_the_older_destination() {
         let sessions = sessions();
-        let mut session = brought(sessions.ty, true);
+        let mut session = brought(sessions.types.clone(), true);
         session.found = true;
         session.stored_format = SESSION_FORMAT;
         session.stored = Some(with_destination(Some("/older")));
@@ -2998,7 +3135,7 @@ mod tests {
 
     #[test]
     fn a_destination_is_taken_once_kept_by_a_renewal_and_dropped_by_a_logout() {
-        let mut session = brought(Some(SessionType::of::<Visit>()), true);
+        let mut session = brought(types(), true);
         assert_eq!(session.take_destination(None), None);
 
         session.remember("/orders/7".into(), false, None);
@@ -3024,7 +3161,7 @@ mod tests {
     #[test]
     fn under_a_base_path_a_destination_is_below_it() {
         let shop = BasePath::new("/shop").unwrap();
-        let mut session = brought(Some(SessionType::of::<Visit>()), true);
+        let mut session = brought(types(), true);
         for foreign in ["/shopping", "/shopping/orders", "/blog/", "/", "/shop%2Forders"] {
             assert!(!session.remember(foreign.into(), false, Some(&shop)), "{foreign}");
             assert_eq!(session.destination, None, "{foreign}");
@@ -3045,7 +3182,7 @@ mod tests {
             format: 2,
             ..sessions()
         };
-        let mut session = brought(pinned.ty, false);
+        let mut session = brought(pinned.types.clone(), false);
         session.remember("/orders/7".into(), true, None);
 
         assert!(matches!(pinned.closing(&session, false).unwrap().write, Write::Nothing));
@@ -3079,7 +3216,7 @@ mod tests {
             ..sessions()
         };
         let states = crate::MemoryStore::new();
-        let cell = SessionCell::new(RequestSession::new(sessions.ty, false));
+        let cell = SessionCell::new(RequestSession::new(sessions.types.clone(), false));
         cell.data::<Visit>().unwrap().visits = 1;
 
         let closing = sessions.closing(&cell.lock(), true).unwrap();
@@ -3097,7 +3234,7 @@ mod tests {
             "{cookies:?}"
         );
 
-        let mut session = brought(sessions.ty, true);
+        let mut session = brought(sessions.types.clone(), true);
         session.carried = true;
         session.end();
         let closing = sessions.closing(&session, true).unwrap();
@@ -3132,7 +3269,7 @@ mod tests {
             created: 0,
             seen: 0,
             language: Some("es".into()),
-            data: None,
+            data: KeptData::default(),
             calls: None,
             spent: Vec::new(),
             client: None,
@@ -3176,7 +3313,7 @@ mod tests {
             created: now_millis(),
             seen: now_millis(),
             language: Some("es".into()),
-            data: None,
+            data: KeptData::default(),
             calls: None,
             spent: Vec::new(),
             client: None,
@@ -3207,7 +3344,7 @@ mod tests {
     #[test]
     fn what_a_failed_request_did_to_the_session_is_not_kept() {
         let sessions = sessions();
-        let mut session = brought(sessions.ty, false);
+        let mut session = brought(sessions.types.clone(), false);
         session.carried = true;
         let cell = SessionCell::new(session);
         cell.data::<Visit>().unwrap().visits = 3;
@@ -3240,13 +3377,19 @@ mod tests {
             created: 1_764_892_800_000,
             seen: 1_764_892_860_000,
             language: Some("es".into()),
-            data: Some(
-                postcard::to_allocvec(&Visit {
-                    user: Some("ana".into()),
-                    visits: 3,
-                })
-                .unwrap(),
-            ),
+            data: KeptData {
+                own: Some(
+                    postcard::to_allocvec(&Visit {
+                        user: Some("ana".into()),
+                        visits: 3,
+                    })
+                    .unwrap(),
+                ),
+                modules: match format {
+                    7.. => vec![("two-factor".to_owned(), vec![1, 3, 98, 105, 97])],
+                    _ => Vec::new(),
+                },
+            },
             calls: Some(r#"[{"focus":"name"}]"#.into()),
             spent: vec![(1_764_892_920_000, [7; 16])],
             client: (format >= 2).then_some(client),

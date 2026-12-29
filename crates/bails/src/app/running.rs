@@ -296,7 +296,7 @@ impl Inner {
         if self.session_listeners.is_empty() {
             return;
         }
-        let event = SessionEvent::new(self.session_key(id), self.sessions.ty, extensions);
+        let event = SessionEvent::new(self.session_key(id), &self.sessions.types, extensions);
         tell_sessions(&self.session_listeners, self.forward_panics, |listener| {
             listener.ended(&event, end);
         });
@@ -313,7 +313,7 @@ impl Inner {
         let Some((id, saved)) = &told.saved else {
             return;
         };
-        let event = SessionEvent::new(self.session_key(id), self.sessions.ty, Some(extensions)).saved(Some(saved));
+        let event = SessionEvent::new(self.session_key(id), &self.sessions.types, Some(extensions)).saved(Some(saved));
         let tell = |tell: &dyn Fn(&dyn crate::lifecycle::SessionListener)| {
             tell_sessions(&self.session_listeners, self.forward_panics, tell);
         };
