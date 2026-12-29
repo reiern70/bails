@@ -128,6 +128,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - An event of a component that was hidden since the page was shown runs nothing, as before, and brings the page as it is
   now in place of a bare `403` (#1851). One of a disabled component, or of one the access rule or a configure listener
   hides, is still `403`. To do: a test that expects the `403` of a hidden component looks at the page instead.
+- `Label::optional` shows a value that may be missing (#1853): `Label::optional(|s: &Setting| s.updated.clone())`,
+  nothing for `None`.
 
 ## 0.2.0 (2026-12-26)
 
