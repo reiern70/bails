@@ -11,6 +11,9 @@ mod keys;
 #[path = "suite/audit.rs"]
 mod audit;
 
+#[path = "suite/letters.rs"]
+mod letters;
+
 #[path = "suite/list.rs"]
 mod list;
 
@@ -21,7 +24,7 @@ use std::time::Duration;
 use bails::data::Constraint;
 use bails::data::group::Period;
 use bails_sqlx::records::{
-    AuditEntry, CompositeKey, Filtered, Join, NotAKey, PLACE, SqlCrud, SqlList, Table, TableRecord, Values,
+    AuditEntry, CompositeKey, Condition, Filtered, Join, NotAKey, PLACE, SqlCrud, SqlList, Table, TableRecord, Values,
     audit_log_table,
 };
 use bails_sqlx::sqlx::sqlite::{
@@ -154,6 +157,66 @@ async fn the_records_in_a_table_of_sqlite_without_a_version_compare_their_values
     let table = Table::new("note").without_version().columns(["text", "rank"]);
     let scoped: SqlCrud<Sqlite, Note> = SqlCrud::new(pool, table).scope("owner", owner);
     suite::check_without_version(Arc::new(scoped)).await;
+}
+
+/// The records of a table that marks its deleted rows pass the suites, and no row leaves the table (#1826).
+#[tokio::test]
+async fn the_records_of_sqlite_mark_the_deleted_rows() {
+    let note = |version: &str, owner: &str| {
+        format!(
+            "CREATE TABLE note (id INTEGER PRIMARY KEY, {version}{owner}text TEXT NOT NULL, rank BIGINT NOT NULL, \
+             deleted BOOLEAN NOT NULL)"
+        )
+    };
+    let marked = async |pool: &sqlx::SqlitePool| -> Vec<i64> {
+        sqlx::query_scalar("SELECT id FROM note WHERE deleted ORDER BY id")
+            .fetch_all(pool)
+            .await
+            .unwrap()
+    };
+    let (version, owned) = ("version BIGINT NOT NULL, ", "owner BIGINT NOT NULL, ");
+    let table = Table::new("note").columns(["text", "rank"]).marks_deleted("deleted");
+
+    let pool = memory(&note(version, owned)).await;
+    let filtered = (table.clone().searched(["text"]).sort("rank", "rank"))
+        .filter("name", "text", Filtered::Text)
+        .filter("kind", "text", Filtered::Values)
+        .filter("rank", "rank", Filtered::Number)
+        .filter("ranks", "rank", Filtered::Values)
+        .filter("same", "id", Filtered::Reference);
+    let scoped: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), filtered.clone()).scope("owner", owner);
+    let everyone: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), filtered);
+    suite::check(Arc::new(scoped), Arc::new(everyone)).await;
+    assert_eq!(marked(&pool).await, [2, 5]);
+    let version_of_marked: i64 = sqlx::query_scalar("SELECT version FROM note WHERE id = 5")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(version_of_marked, 2, "a delete is a change of the row");
+
+    let pool = memory(&note("", owned)).await;
+    let compared: SqlCrud<Sqlite, Note> =
+        SqlCrud::new(pool.clone(), table.clone().without_version()).scope("owner", owner);
+    suite::check_without_version(Arc::new(compared)).await;
+    assert_eq!(marked(&pool).await, [1]);
+
+    let pool = memory(&note(version, "")).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(audit_log_table::<Sqlite>("audit")))
+        .execute(&pool)
+        .await
+        .expect("the log is created");
+    let notes: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table.clone()).audited("audit", audit::who);
+    let lost: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table).audited("nowhere", audit::who);
+    let log: SqlCrud<Sqlite, AuditEntry> = SqlCrud::new(pool.clone(), AuditEntry::table("audit"));
+    audit::check(Arc::new(notes), Arc::new(log), Arc::new(lost)).await;
+    assert_eq!(marked(&pool).await, [1]);
+}
+
+#[tokio::test]
+#[should_panic(expected = "write the column that marks its deleted rows")]
+async fn the_records_never_write_the_mark_of_the_deleted_rows() {
+    let table = Table::new("note").marks_deleted("deleted").columns(["text", "deleted"]);
+    let _: SqlCrud<Sqlite, Note> = SqlCrud::new(memory("SELECT 1").await, table);
 }
 
 /// A value a record keeps is left by an update, and is the default of an insert (#1532).
@@ -297,6 +360,101 @@ async fn the_records_of_sqlite_are_kept_to_every_scope() {
     assert_eq!(suite::run(&mut ana, kept).await, json!("Updated"));
     let mut bob = suite::tester(&scoped, Some(2));
     assert_eq!(suite::run(&mut bob, suite::keyed("find", key, 0)).await, json!(null));
+}
+
+/// The notes of the teams a user is in, all of them for the user 9, and an error for the user 8, whose condition
+/// has a parameter without a value (#1827).
+#[tokio::test]
+async fn the_records_of_sqlite_are_kept_to_a_condition_or_to_none() {
+    let pool = memory(
+        "CREATE TABLE note (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, text TEXT NOT NULL, rank BIGINT NOT NULL)",
+    )
+    .await;
+    for statement in [
+        "CREATE TABLE member (user BIGINT NOT NULL, rank BIGINT NOT NULL)",
+        "INSERT INTO member (user, rank) VALUES (1, 3), (1, 4), (2, 4), (2, 5)",
+        "INSERT INTO note (version, text, rank) VALUES (1, 'pear', 3), (1, 'plum', 4), (1, 'fig', 5)",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.expect(statement);
+    }
+    let table = Table::new("note").columns(["text", "rank"]).searched(["text"]);
+    let notes = SqlCrud::<Sqlite, Note>::new(pool.clone(), table).scope_where(|cx| {
+        Ok(match owner(cx)? {
+            9 => None,
+            8 => Some(Condition::new("rank = ?")),
+            user => Some(
+                Condition::new("rank < ? AND rank IN (SELECT member.rank FROM member WHERE user = ?)")
+                    .bind(5_i64)
+                    .bind(user),
+            ),
+        })
+    });
+    let notes: Arc<dyn Ops> = Arc::new(notes);
+    let [mut ana, mut bob, mut admin] = [1, 2, 9].map(|user| suite::tester(&notes, Some(user)));
+    let rows = || suite::op("rows");
+    assert_eq!(suite::run(&mut ana, rows()).await, json!([1, 2]));
+    assert_eq!(suite::run(&mut bob, rows()).await, json!([2]));
+    assert_eq!(suite::run(&mut admin, rows()).await, json!([1, 2, 3]));
+    let search = suite::Op {
+        text: "p".to_owned(),
+        ..suite::op("count")
+    };
+    assert_eq!(
+        suite::run(&mut bob, search).await,
+        json!(1),
+        "the values in their order"
+    );
+
+    let update = |rank| suite::Op {
+        text: "peach".to_owned(),
+        rank,
+        ..suite::keyed("update", 1, 1)
+    };
+    assert_eq!(suite::run(&mut bob, update(4)).await, json!("Stale"));
+    assert_eq!(suite::run(&mut bob, suite::keyed("delete", 1, 1)).await, json!("Gone"));
+    for op in [update(5), suite::insert("lime", 6)] {
+        let refused = ana.fetch::<suite::Run>(op).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{}", refused.text());
+    }
+    assert_eq!(suite::run(&mut admin, suite::op("count")).await, json!(3));
+    assert_eq!(suite::run(&mut ana, update(4)).await, json!("Updated"));
+    assert_eq!(suite::run(&mut admin, suite::insert("lime", 6)).await, json!(4));
+    assert_eq!(
+        suite::run(&mut admin, suite::keyed("delete", 4, 1)).await,
+        json!("Done")
+    );
+
+    for (user, status) in [
+        (Some(8), StatusCode::INTERNAL_SERVER_ERROR),
+        (None, StatusCode::FORBIDDEN),
+    ] {
+        let fetched = suite::tester(&notes, user).fetch::<suite::Run>(rows()).await;
+        assert_eq!(fetched.status(), status, "{}", fetched.text());
+    }
+}
+
+#[tokio::test]
+async fn the_list_of_sqlite_leaves_out_the_columns_its_table_says() {
+    let pool = memory(&letters::letter("INTEGER PRIMARY KEY", "BLOB", '"')).await;
+    let records: SqlCrud<Sqlite, letters::Letter> = SqlCrud::new(pool.clone(), letters::table());
+    let placed: SqlList<Sqlite, letters::Letter> = SqlList::new(pool.clone(), letters::table()).placed_by(["id"]);
+    let placed = Arc::new(letters::Listed(placed));
+    letters::check(Arc::new(letters::Letters(records)), placed, async || {
+        sqlx::query("UPDATE letter SET seal = X'010203' WHERE id = 1")
+            .execute(&pool)
+            .await
+            .expect("a seal is written");
+    })
+    .await;
+
+    let wrong = letters::table().unlisted(["text"]);
+    let wrong: Arc<dyn Ops> = Arc::new(letters::Letters(SqlCrud::<Sqlite, letters::Letter>::new(pool, wrong)));
+    let refused = suite::tester(&wrong, None).fetch::<suite::Run>(suite::op("rows")).await;
+    assert_eq!(
+        refused.status(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "the table has no column `text`"
+    );
 }
 
 /// A file deleted when the test ends, with SQLite's journal.
@@ -578,7 +736,7 @@ async fn the_records_of_sqlite_read_the_label_of_a_reference() {
     for sql in [keys::PRICE, keys::CURRENCIES] {
         sqlx::query(sql).execute(&pool).await.expect("the prices are ready");
     }
-    let currency = Join::new("currency", "currency", "name").key("code");
+    let currency = Join::new("currency", "currency", "name").key("code").searched(["name"]);
     let prices: SqlCrud<Sqlite, keys::Price> = SqlCrud::new(pool.clone(), price_table(currency.clone()));
     keys::check_labels(Arc::new(keys::Prices(prices))).await;
     let prices: SqlCrud<Sqlite, keys::Price> = SqlCrud::new(pool, price_table(currency.read_when(|_| false)));

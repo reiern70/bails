@@ -46,6 +46,7 @@ bails-test.workspace = true
 http.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sqlx = { workspace = true, features = ["derive"] }
 tokio.workspace = true
 
 [[test]]

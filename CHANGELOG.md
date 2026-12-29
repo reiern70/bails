@@ -19,6 +19,16 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ### New, changed and corrected
 
+- `bails-sqlx`: `Table::marks_deleted("deleted")` keeps the deleted rows of a table (#1826): a delete of `SqlCrud`
+  writes `TRUE` into the column, with the same check of the version and the scopes and the same audit log, an insert
+  writes `FALSE`, and every other statement leaves the marked rows out.
+- `bails-sqlx`: `SqlCrud::scope_where` keeps the records to a condition with bound values, which a request may also go
+  without (#1827), as the groups a user moderates, and every group for an administrator. A write that leaves the record
+  out of the condition is `Forbidden`.
+- `bails-sqlx`: `Join::searched` has the search look in the row a reference points at too (#1828), as the members of a
+  group by the name, the login or the email of their user. A request that may not read the join does not search it.
+- `bails-sqlx`: `Table::unlisted` names the columns the list does not read, such as an email's body or a secret's value
+  (#1829), which only a record found by its key has.
 - **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
   them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
   form sent a choice nobody had made and `required` never refused it.
