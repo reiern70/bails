@@ -17,16 +17,19 @@ use serde_json::json;
 const ROOM: TopicOf<()> = TopicOf::new("room");
 const CODES: Handle = Handle::new();
 
+/// A place, and the page key it saw.
+type Seen = (&'static str, Option<PageKey>);
+
 /// The page keys each place saw, in order.
 #[derive(Clone, Default)]
-struct Keys(Arc<Mutex<Vec<(&'static str, Option<PageKey>)>>>);
+struct Keys(Arc<Mutex<Vec<Seen>>>);
 
 impl Keys {
     fn saw(&self, place: &'static str, key: Option<PageKey>) {
         self.0.lock().unwrap().push((place, key));
     }
 
-    fn take(&self) -> Vec<(&'static str, Option<PageKey>)> {
+    fn take(&self) -> Vec<Seen> {
         std::mem::take(&mut *self.0.lock().unwrap())
     }
 }
