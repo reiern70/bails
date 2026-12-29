@@ -7,12 +7,12 @@ use std::sync::{Arc, OnceLock};
 use bails::Keyed;
 use bails::data::filter::Filters;
 use bails::data::{DataProvider, FacetAsked, FacetCount, Faceted, GroupedProvider, Grouping, Groups, Query};
-use bails::{PageContext, Result};
+use bails::{Error, PageContext, Result};
 use sqlx::{Encode, FromRow, Pool, Type};
 
 use super::{
-    RecordsDialect, RecordsSql, Table, Values, bigint, column_name, counted, counted_at_once, failed, filtered,
-    grouped, listed, shares, statement, where_clause,
+    CountKey, RecordsDialect, RecordsSql, Table, Values, bigint, column_name, counted, counted_at_once, failed,
+    filtered, found, grouped, holds_text, listed, shares, statement, where_clause,
 };
 use crate::Dialect;
 
@@ -38,13 +38,15 @@ const PLACED: &str = "bails_placed";
 /// ```
 ///
 /// All the rows, unsorted, are numbered a page at a time; with a filter or a sort the database numbers them all for each
-/// page, which takes seconds with millions of rows. An index on the columns of `placed_by` helps both.
+/// page, which takes seconds with millions of rows. An index on the columns of `placed_by` helps both. Where the rows
+/// have a column of whole numbers that tells them apart, [`keyed_by`](Self::keyed_by) numbers none.
 ///
 /// It is cheap to clone: the clones share the pool.
 pub struct SqlList<D: Dialect, R> {
     pool: Pool<D::Database>,
     table: Arc<Table>,
     placed_by: Arc<[&'static str]>,
+    key: Option<&'static str>,
     listed: Arc<OnceLock<String>>,
     record: PhantomData<fn() -> R>,
 }
@@ -55,6 +57,7 @@ impl<D: Dialect, R> Clone for SqlList<D, R> {
             pool: self.pool.clone(),
             table: self.table.clone(),
             placed_by: self.placed_by.clone(),
+            key: self.key,
             listed: self.listed.clone(),
             record: PhantomData,
         }
@@ -66,6 +69,7 @@ impl<D: Dialect, R> fmt::Debug for SqlList<D, R> {
         f.debug_struct("SqlList")
             .field("table", &self.table)
             .field("placed_by", &self.placed_by)
+            .field("key", &self.key)
             .finish_non_exhaustive()
     }
 }
@@ -78,6 +82,7 @@ impl<D: Dialect, R> SqlList<D, R> {
             pool,
             table: Arc::new(table),
             placed_by: Arc::new([]),
+            key: None,
             listed: Arc::default(),
             record: PhantomData,
         }
@@ -92,6 +97,27 @@ impl<D: Dialect, R> SqlList<D, R> {
     /// a mistake of the code.
     pub fn placed_by(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
         self.placed_by = columns.into_iter().map(column_name).collect();
+        self
+    }
+
+    /// The same rows, each keyed by its value of `column` in place of its number (#1820): a column of whole numbers, no
+    /// two the same and none `NULL`, as the id of the orders a view lists. The database tells neither of a view, so the
+    /// application answers for both. The rows are in the order of that column, whatever [`placed_by`](Self::placed_by)
+    /// names, and the record reads its value as its place, from [`PLACE`].
+    ///
+    /// No row is numbered then, so a sort and a search take what they take in a table with a key, and a row keeps its
+    /// key when others come and go:
+    ///
+    /// ```sql
+    /// SELECT * FROM (SELECT *, CAST(order_id AS BIGINT) AS bails_place FROM order_report) AS bails_placed ORDER BY amount DESC, order_id ASC LIMIT ? OFFSET ?
+    /// SELECT * FROM (SELECT *, CAST(order_id AS BIGINT) AS bails_place FROM order_report) AS bails_placed WHERE order_id = ? ORDER BY order_id ASC LIMIT ? OFFSET ?
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`placed_by`](Self::placed_by).
+    pub fn keyed_by(mut self, column: &'static str) -> Self {
+        self.key = Some(column_name(column));
         self
     }
 
@@ -113,7 +139,10 @@ impl<D: RecordsDialect, R> SqlList<D, R> {
 
     /// The rows of the table, each with its place, to read from as [`PLACED`].
     fn placed(&self) -> String {
-        let place = D::whole(&format!("ROW_NUMBER() OVER ({})", self.order()));
+        let place = match self.key {
+            Some(key) => D::whole(key),
+            None => D::whole(&format!("ROW_NUMBER() OVER ({})", self.order())),
+        };
         format!("(SELECT *, {place} AS {PLACE} FROM {}) AS {PLACED}", self.table.name)
     }
 
@@ -148,61 +177,99 @@ where
     type Filter = Filters;
 
     async fn count(&self, filter: &Filters, cx: &PageContext<'_>) -> Result<u64> {
-        let mut values = Values::new();
-        let conditions = filtered::<D>(&self.table, filter, &mut values, cx)?;
-        let sql = statement::<D>(&format!(
-            "SELECT COUNT(*) FROM {}{}",
-            self.table.name,
-            where_clause(&conditions)
-        ));
-        let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
-            .await
-            .map_err(failed)?;
-        let count = match row {
-            Some(row) => D::Database::first_number(&row).map_err(failed)?,
-            None => 0,
+        let count = async {
+            let mut values = Values::new();
+            let conditions = filtered::<D>(&self.table, filter, &mut values, cx)?;
+            let sql = statement::<D>(&format!(
+                "SELECT COUNT(*) FROM {}{}",
+                self.table.name,
+                where_clause(&conditions)
+            ));
+            let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
+                .await
+                .map_err(failed)?;
+            let count = match row {
+                Some(row) => D::Database::first_number(&row).map_err(failed)?,
+                None => 0,
+            };
+            Ok(u64::try_from(count).unwrap_or(0))
         };
-        Ok(u64::try_from(count).unwrap_or(0))
+        cx.counted(CountKey::<D::Database>::new(&self.table, None, filter), count)
+            .await
     }
 
     async fn rows(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Vec<R>> {
-        let mut values = Values::new();
-        let conditions = filtered::<D>(&self.table, query.filter, &mut values, cx)?;
-        let sort = query.sort.and_then(|sort| {
+        let listed = listed::<D>(&self.pool, &self.table, &self.listed).await?;
+        let with_place = if listed == "*" {
+            listed.clone()
+        } else {
+            format!("{listed}, {PLACE}")
+        };
+        let placed = self.placed();
+        let ties = format!("{} ASC", self.key.unwrap_or(PLACE));
+        let sorted = || {
+            let sort = query.sort?;
             let column = self.table.sorted_by(&sort.key)?;
             Some((self.table.ordered::<D>(column, cx)?, sort.order))
-        });
-        let listed = listed::<D>(&self.pool, &self.table, &self.listed).await?;
+        };
+        let kept = || {
+            let mut values = Values::new();
+            let conditions = filtered::<D>(&self.table, query.filter, &mut values, cx)?;
+            Ok::<_, Error>((conditions, values))
+        };
+        // Rows that are numbered are all read before.
+        if D::finds_first() && self.key.is_some() && holds_text(query.filter) {
+            let (conditions, values) = kept()?;
+            let found = found::<D, R>(
+                &self.pool,
+                &self.table,
+                &placed,
+                &with_place,
+                &conditions,
+                values,
+                query,
+                sorted(),
+                &ties,
+                cx,
+            );
+            if let Some(rows) = found.await? {
+                return Ok(rows);
+            }
+        }
+        let (conditions, mut values) = kept()?;
+        let sort = sorted();
         let (first, count) = (bigint(query.first), bigint(query.count));
-        let sql = if conditions.is_empty() && sort.is_none() {
+        let sql = if self.key.is_none() && conditions.is_empty() && sort.is_none() {
             values.add(first).add(count).add(first);
             self.page(&listed, cx)
         } else {
             values.add(count).add(first);
-            let ties = format!("{PLACE} ASC");
-            let listed = if listed == "*" {
-                listed
-            } else {
-                format!("{listed}, {PLACE}")
-            };
-            (self.table).page::<D>(&self.placed(), &listed, &conditions, sort, &ties, false, cx)
+            (self.table).page::<D>(&placed, &with_place, &conditions, sort, &ties, false, cx)
         };
-        let sql = statement::<D>(&sql);
-        let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
+        let rows = D::Database::fetch_all(&self.pool, statement::<D>(&sql), values.into_arguments()?)
             .await
             .map_err(failed)?;
         rows.iter().map(|row| R::from_row(row).map_err(failed)).collect()
     }
 
     async fn row(&self, place: &i64, cx: &PageContext<'_>) -> Result<Option<R>> {
-        let first = place.saturating_sub(1);
-        if first < 0 {
-            return Ok(None);
-        }
         let mut values = Values::new();
-        values.add(first).add(1_i64).add(first);
-        let sql = statement::<D>(&self.page("*", cx));
-        let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
+        let sql = match self.key {
+            Some(key) => {
+                values.add(*place).add(1_i64).add(0_i64);
+                let conditions = [format!("{key} = ?")];
+                (self.table).page::<D>(&self.placed(), "*", &conditions, None, &format!("{key} ASC"), false, cx)
+            }
+            None => {
+                let first = place.saturating_sub(1);
+                if first < 0 {
+                    return Ok(None);
+                }
+                values.add(first).add(1_i64).add(first);
+                self.page("*", cx)
+            }
+        };
+        let row = D::Database::fetch_first(&self.pool, statement::<D>(&sql), values.into_arguments()?)
             .await
             .map_err(failed)?;
         row.map(|row| R::from_row(&row).map_err(failed)).transpose()

@@ -186,6 +186,12 @@ CREATE INDEX CONCURRENTLY ON orders USING gin (CAST(reference AS TEXT) gin_trgm_
 
 The search uses them only when every column it looks in has one. They take space, and time at each write.
 
+The rows of a view, or of a table without a key, are keyed by their number, and to sort or search them the database
+numbers them all first. If the view shows a column of whole numbers that no two rows share and that is never `NULL`, as
+the id of the orders it lists, name it in the module of the view: put `.keyed_by("order_id")` in place of the
+`.placed_by([…])` of its `SqlList`. The generator cannot tell, as a database says nothing of the keys of a view;
+`--update` keeps your line.
+
 ## The sample databases
 
 [Pagila](https://github.com/devrimgunduz/pagila) is under the MIT License. AdventureWorks is

@@ -51,6 +51,7 @@ http-body-util = { workspace = true, optional = true }
 httpdate.workspace = true
 hyper = { workspace = true, features = ["client", "http1"], optional = true }
 hyper-util = { workspace = true, features = ["tokio"], optional = true }
+qrcodegen.workspace = true
 rustls-native-certs = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true

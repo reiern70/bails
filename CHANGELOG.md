@@ -29,6 +29,18 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   group by the name, the login or the email of their user. A request that may not read the join does not search it.
 - `bails-sqlx`: `Table::unlisted` names the columns the list does not read, such as an email's body or a secret's value
   (#1829), which only a record found by its key has.
+- `bails-sqlx`: the feature `derive` turns on `sqlx`'s derives, as `#[derive(FromRow)]`, and `SqlResultExt` gives the
+  error of a statement of your own as Bails' own (#1831): `sqlx::query(…).execute(&pool).await.or_failed()?`.
+- `bails-sqlx`: `SqlCrud::after_save` and `SqlCrud::before_delete` take a hook that writes the rows of other tables in
+  the record's transaction, with its id (#1830), as the moderators of a room. What the hook breaks, or refuses, leaves
+  nothing written.
+- `bails-sqlx`: on PostgreSQL, the groups by a month or a year no longer sort all the rows on disk (#1821).
+- `bails-sqlx`: `SqlList::keyed_by("order_id")` keys the rows of a view by a column of whole numbers that tells them
+  apart, in place of their number, so a sort or a search no longer numbers millions of rows first (#1820).
+- An event that changes no rows has them counted once in place of twice (#1822): the next page, a page by its number, the
+  rows a page and the opening of a record, where no handler of the application's runs. The providers of `bails-sqlx` do
+  so by themselves; one of your own counts through `PageContext::counted`, and `PageContext::rows_unchanged` says it of
+  a handler of your own.
 - **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
   them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
   form sent a choice nobody had made and `required` never refused it.
@@ -75,6 +87,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   named in the user's language: a source has the request's context, and a `TreeProvider` asks `current::request()`.
 - **Bails Widgets**: an `InfiniteList` made `upwards` shows the newest row last, as a chat or a log (#1888): it stays at
   its end as rows come, or where the user scrolled to, and loads the earlier ones as its top comes into sight.
+- **Bails Widgets**: `QrCode` draws the QR code of a text as SVG (#1890), as a link or the `otpauth:` URI of a second
+  factor, black on white in every theme; its page tells the text to nobody but the camera.
+- **Bails Widgets**: `EventCalendar` shows events by month, week or day (#1889), each at its hour and those of the same
+  time side by side, without JavaScript or a `style` attribute; its state's `days` are those whose events to load.
 - A text can be read in the language of somebody else than who sent the request, as an email in its reader's:
   `Texts::text_in(&language, key, &args)`, of `cx.texts()` in a handler, `current::request()`'s `texts()` in a service,
   and `app.texts()` in a task without a request (#1868).

@@ -2302,6 +2302,7 @@ where
                 self.turn(action, state)?;
                 self.turned(state, cx)?;
                 self.tell(&self.navigating.on_navigation, state, cx);
+                self.keeps_rows(cx);
                 reload(cx, &path);
             }
             _ if !infinite && action.starts_with(PAGE_ACTION_PREFIX) => {
@@ -2313,6 +2314,7 @@ where
                 self.table_mut(state)?.table_mut().set_page(page);
                 self.turned(state, cx)?;
                 self.tell(&self.navigating.on_navigation, state, cx);
+                self.keeps_rows(cx);
                 reload(cx, &path);
             }
             ROWS_PER_PAGE_ACTION if !infinite => {
@@ -2336,6 +2338,7 @@ where
                 self.remember(|columns| columns.rows_per_page = Some(rows), state, cx)?;
                 self.turned(state, cx)?;
                 self.tell(&self.navigating.on_navigation, state, cx);
+                self.keeps_rows(cx);
                 reload(cx, &path);
             }
             MORE_ACTION if infinite => {
@@ -2701,6 +2704,15 @@ where
             self.deselect_all(state, cx)?;
         }
         Ok(())
+    }
+
+    /// Says that the page turned changes no rows, so they are counted once (#1822), unless a handler of the
+    /// application's ran, which may have changed them.
+    fn keeps_rows(&self, cx: &EventContext<'_>) {
+        let told = self.navigating.clear_on_turn && self.navigating.on_selection.is_some();
+        if self.navigating.on_navigation.is_none() && !told {
+            cx.page_context().rows_unchanged();
+        }
     }
 
     /// Clears the selection and tells its handler, if a row is selected.
