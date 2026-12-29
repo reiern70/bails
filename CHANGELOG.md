@@ -24,6 +24,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   form sent a choice nobody had made and `required` never refused it.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
+- **Bails Widgets**: a `Chart` draws a pie, `ChartKind::Pie`, with a legend of each part's value and share; `whole` says
+  that its values are whole numbers, so its axis has no halves, as that of a `Crud`'s counts now; and `show_values`
+  writes each value on its bar or point (#1885). To do: a `match` on `ChartKind` takes its new variant.
 
 ## 0.2.0 (2026-12-26)
 

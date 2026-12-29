@@ -687,6 +687,7 @@ antilia-rich-text-editor-proofread-failed = The text could not be checked.
 antilia-rich-text-editor-suggest-failed = Nothing could be found.
 antilia-rich-text-editor-permanent-failed = { $name } could not be stored permanently.
 antilia-chart-empty = No records to draw.
+antilia-chart-others = Others
 antilia-crud-view-table = Table
 antilia-crud-view-chart = Chart
 antilia-crud-chart-by = Group by

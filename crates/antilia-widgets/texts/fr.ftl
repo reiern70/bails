@@ -646,6 +646,7 @@ antilia-rich-text-editor-proofread-failed = Le texte n’a pas pu être vérifi�
 antilia-rich-text-editor-suggest-failed = Rien n’a pu être trouvé.
 antilia-rich-text-editor-permanent-failed = { $name } n’a pas pu être enregistré durablement.
 antilia-chart-empty = Aucun enregistrement à dessiner.
+antilia-chart-others = Autres
 antilia-crud-view-table = Tableau
 antilia-crud-view-chart = Graphique
 antilia-crud-chart-by = Grouper par
