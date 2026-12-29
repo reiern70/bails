@@ -859,10 +859,17 @@ async fn the_rows_of_a_table_of_sqlite_without_a_key_are_listed_by_their_places(
         .execute(&pool)
         .await
         .expect("the lines are there");
-    let table = Table::new("import_log")
-        .searched(["line"])
-        .sort("level", "level")
-        .filter("level", "level", Filtered::Values);
-    let lines: SqlList<Sqlite, list::Line> = SqlList::new(pool, table).placed_by(["line", "level"]);
+    let lines: SqlList<Sqlite, list::Line> = SqlList::new(pool, list::table("import_log")).placed_by(["line", "level"]);
     list::check(Arc::new(list::Listed(lines))).await;
+}
+
+#[tokio::test]
+async fn the_rows_of_a_view_of_sqlite_are_keyed_by_a_column() {
+    let pool = memory(list::KEYED_LOG).await;
+    sqlx::query(list::KEYED_LINES)
+        .execute(&pool)
+        .await
+        .expect("the lines are there");
+    let lines: SqlList<Sqlite, list::Line> = SqlList::new(pool, list::table("keyed_log")).keyed_by("line_id");
+    list::check_keyed(Arc::new(list::Listed(lines))).await;
 }

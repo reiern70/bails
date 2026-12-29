@@ -803,12 +803,21 @@ async fn the_rows_of_a_table_of_postgres_without_a_key_are_listed_by_their_place
         .execute(&pool)
         .await
         .expect("the lines are there");
-    let table = Table::new("import_log")
-        .searched(["line"])
-        .sort("level", "level")
-        .filter("level", "level", Filtered::Values);
-    let lines: SqlList<bails_sqlx::Postgres, list::Line> = SqlList::new(pool, table).placed_by(["line", "level"]);
+    let lines: SqlList<bails_sqlx::Postgres, list::Line> =
+        SqlList::new(pool, list::table("import_log")).placed_by(["line", "level"]);
     list::check(Arc::new(list::Listed(lines))).await;
+}
+
+#[tokio::test]
+async fn the_rows_of_a_view_of_postgres_are_keyed_by_a_column() {
+    let (_container, pool) = postgres(list::KEYED_LOG).await;
+    sqlx::query(list::KEYED_LINES)
+        .execute(&pool)
+        .await
+        .expect("the lines are there");
+    let lines: SqlList<bails_sqlx::Postgres, list::Line> =
+        SqlList::new(pool, list::table("keyed_log")).keyed_by("line_id");
+    list::check_keyed(Arc::new(list::Listed(lines))).await;
 }
 
 #[tokio::test]
@@ -1135,12 +1144,12 @@ async fn check_records_on_mysql(server: &str) {
     check_recipients_on_mysql(server).await;
 
     let pool = mysql(server, "records_list", &[list::LOG, list::LINES]).await;
-    let table = Table::new("import_log")
-        .searched(["line"])
-        .sort("level", "level")
-        .filter("level", "level", Filtered::Values);
-    let lines: SqlList<MySql, list::Line> = SqlList::new(pool, table).placed_by(["line", "level"]);
+    let lines: SqlList<MySql, list::Line> = SqlList::new(pool, list::table("import_log")).placed_by(["line", "level"]);
     list::check(Arc::new(list::Listed(lines))).await;
+
+    let pool = mysql(server, "records_keyed", &[list::KEYED_LOG, list::KEYED_LINES]).await;
+    let lines: SqlList<MySql, list::Line> = SqlList::new(pool, list::table("keyed_log")).keyed_by("line_id");
+    list::check_keyed(Arc::new(list::Listed(lines))).await;
 }
 
 async fn check_letters_on_mysql(server: &str) {

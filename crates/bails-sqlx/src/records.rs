@@ -3119,43 +3119,77 @@ where
         Some((self.table.ordered::<D>(column, cx)?, sort.order))
     }
 
-    /// The page of `query` when its filter keeps few rows: they are found first, in any order, by as many processes as
-    /// the database likes, and sorted after (#1803). `None` when there are more, which is soon seen, or when the page
-    /// has none.
-    ///
-    /// Few are three times those up to the page's last, as a reading in the page's order, by one process, ends at that
-    /// last one: of more, it reads less of the table than several processes that look for them all.
+    /// The page of `query` when its filter keeps few rows: see [`found`].
     async fn found(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Option<Vec<R>>> {
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
         conditions.extend(self.filtered(query.filter, &mut values, cx)?);
-        let most = query
-            .first
-            .saturating_add(query.count)
-            .saturating_mul(3)
-            .min(MOST_FOUND);
-        values.add(bigint(most + 1));
-        values.add(bigint(query.count)).add(bigint(query.first));
-        let found = format!(
-            "(SELECT * FROM {}{} LIMIT ?) AS {FOUND}",
-            self.table.name,
-            where_clause(&conditions)
-        );
-        let sort = self.sort_of(query, cx);
         let listed = listed::<D>(&self.pool, &self.table, &self.listed).await?;
-        let sql = statement::<D>(&(self.table).page::<D>(&found, &listed, &[], sort, &self.ties(), true, cx));
-        let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
-            .await
-            .map_err(failed)?;
-        let Some(first) = rows.first() else {
-            return Ok(None);
-        };
-        if D::Database::number(first, FOUND_ROWS).map_err(failed)? > bigint(most) {
-            return Ok(None);
-        }
-        let rows = rows.iter().map(|row| R::from_row(row).map_err(failed));
-        rows.collect::<Result<_>>().map(Some)
+        let sort = self.sort_of(query, cx);
+        found::<D, R>(
+            &self.pool,
+            &self.table,
+            self.table.name,
+            &listed,
+            &conditions,
+            values,
+            query,
+            sort,
+            &self.ties(),
+            cx,
+        )
+        .await
     }
+}
+
+/// The page of `query` of the rows of `source` that meet `conditions`, whose values are `values`, when these are few:
+/// they are found first, in any order, by as many processes as the database likes, and sorted after (#1803). `None` when
+/// there are more, which is soon seen, or when the page has none.
+///
+/// Few are three times those up to the page's last, as a reading in the page's order, by one process, ends at that
+/// last one: of more, it reads less of the table than several processes that look for them all.
+#[allow(clippy::too_many_arguments)]
+async fn found<D, R>(
+    pool: &Pool<D::Database>,
+    table: &Table,
+    source: &str,
+    listed: &str,
+    conditions: &[String],
+    mut values: Values<'_, D::Database>,
+    query: &Query<'_, Filters>,
+    sort: Option<(Ordered<'_>, SortOrder)>,
+    ties: &str,
+    cx: &PageContext<'_>,
+) -> Result<Option<Vec<R>>>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+    R: for<'r> FromRow<'r, <D::Database as Database>::Row>,
+    i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+{
+    let most = query
+        .first
+        .saturating_add(query.count)
+        .saturating_mul(3)
+        .min(MOST_FOUND);
+    values.add(bigint(most + 1));
+    values.add(bigint(query.count)).add(bigint(query.first));
+    let found = format!(
+        "(SELECT * FROM {source}{} LIMIT ?) AS {FOUND}",
+        where_clause(conditions)
+    );
+    let sql = statement::<D>(&table.page::<D>(&found, listed, &[], sort, ties, true, cx));
+    let rows = D::Database::fetch_all(pool, sql, values.into_arguments()?)
+        .await
+        .map_err(failed)?;
+    let Some(first) = rows.first() else {
+        return Ok(None);
+    };
+    if D::Database::number(first, FOUND_ROWS).map_err(failed)? > bigint(most) {
+        return Ok(None);
+    }
+    let rows = rows.iter().map(|row| R::from_row(row).map_err(failed));
+    rows.collect::<Result<_>>().map(Some)
 }
 
 /// The names a grouped statement reads its columns as.
