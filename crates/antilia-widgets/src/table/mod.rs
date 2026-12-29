@@ -1652,7 +1652,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     }
 
     /// Whether `action` is neither left out of `row` nor disabled on it, nor is the check box's action it unchecks.
-    fn allows(&self, row: &R, action: &str) -> bool {
+    pub(crate) fn allows(&self, row: &R, action: &str) -> bool {
         let allowed = self.actions_of(row);
         let checks = action.strip_suffix(template::UNCHECKED_SUFFIX);
         allowed.allows(action) && checks.is_none_or(|checks| allowed.allows(checks))

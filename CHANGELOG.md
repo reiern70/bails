@@ -8,6 +8,15 @@ Bails follows [Semantic Versioning](https://semver.org). Before 1.0, a minor ver
 interfaces, and its entry here says what changed and how to move to it; a patch version (0.1.0 to 0.1.1) fixes without
 breaking. The minimum supported Rust version is raised only in a minor version.
 
+## Not yet released
+
+### Security
+
+- **Security**: a `Crud` refuses «Edit» and «Delete» on a row that `row_actions` leaves them out of, or disables them on
+  (#1833). The row did not show them, but their event, sent by hand, still opened the dialog, and the record could be
+  changed or deleted. `permits` was always checked. To do: nothing, unless a record was protected by `row_actions` alone
+  in an application that runs 0.2.0 or older; check it there in the records' provider too.
+
 ## 0.2.0 (2026-12-26)
 
 The changes that correct security problems come first, then the ones that break code, then everything else. "To do" says
