@@ -2098,6 +2098,35 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     {
         Decorated::new(self).with_resource(name, handler)
     }
+
+    /// As [`with_resource`](Self::with_resource), for a handler that waits for a database or a service (#1860): it
+    /// gives a boxed future. A file kept in the database is read only when it is asked for, by a user the page is
+    /// shown to:
+    ///
+    /// ```no_run
+    /// # use bails::{Answer, ComponentExt, Container, Params, ResourceContext, Result};
+    /// # struct Order { id: u32 }
+    /// # async fn invoice(_id: u32) -> Result<Vec<u8>> { Ok(Vec::new()) }
+    /// let order = Container::empty().with_resource_async(
+    ///     "invoice",
+    ///     |_params: &Params, order: &mut Order, _cx: &ResourceContext<'_>| {
+    ///         Box::pin(async move { Ok(Answer::bytes("application/pdf", invoice(order.id).await?)) })
+    ///     },
+    /// );
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`with_resource`](Self::with_resource).
+    fn with_resource_async<F>(self, name: impl Into<Cow<'static, str>>, handler: F) -> Decorated<S, Self>
+    where
+        F: for<'a> Fn(&'a Params, &'a mut S, &'a ResourceContext<'_>) -> BoxFuture<'a, Result<Answer>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        Decorated::new(self).with_resource_async(name, handler)
+    }
 }
 
 impl<S, C: Component<S>> ComponentExt<S> for C {}
@@ -2253,7 +2282,8 @@ fn handled(handler: BoxFuture<'_, ()>) -> BoxFuture<'_, Result<()>> {
 type HandlerFn<S> = dyn EventHandler<S>;
 
 /// What [`ComponentExt::with_resource`] answers a resource's requests with.
-type ResourceHandler<S> = dyn Fn(&Params, &mut S, &ResourceContext<'_>) -> Result<Answer> + Send + Sync;
+type ResourceHandler<S> =
+    dyn for<'a> Fn(&'a Params, &'a mut S, &'a ResourceContext<'_>) -> BoxFuture<'a, Result<Answer>> + Send + Sync;
 
 /// What [`ComponentExt::with_head`] runs.
 type HeadFn<S> = dyn Fn(&S, &mut Head<'_>) + Send + Sync;
@@ -3017,9 +3047,26 @@ impl<S, C, const PRESENCE: bool, const HANDLED: bool> Decorated<S, C, PRESENCE, 
     /// # Panics
     ///
     /// As [`ComponentExt::with_resource`].
-    pub fn with_resource<F>(mut self, name: impl Into<Cow<'static, str>>, handler: F) -> Self
+    pub fn with_resource<F>(self, name: impl Into<Cow<'static, str>>, handler: F) -> Self
     where
         F: Fn(&Params, &mut S, &ResourceContext<'_>) -> Result<Answer> + Send + Sync + 'static,
+    {
+        self.with_resource_async(name, move |params: &Params, state: &mut S, cx: &ResourceContext<'_>| {
+            Box::pin(ready(handler(params, state, cx)))
+        })
+    }
+
+    /// As [`with_resource`](Self::with_resource), for a handler that waits: see [`ComponentExt::with_resource_async`].
+    ///
+    /// # Panics
+    ///
+    /// As [`ComponentExt::with_resource`].
+    pub fn with_resource_async<F>(mut self, name: impl Into<Cow<'static, str>>, handler: F) -> Self
+    where
+        F: for<'a> Fn(&'a Params, &'a mut S, &'a ResourceContext<'_>) -> BoxFuture<'a, Result<Answer>>
+            + Send
+            + Sync
+            + 'static,
     {
         let name = name.into();
         assert!(
@@ -3640,7 +3687,7 @@ impl<S: Send> Decorations<S> {
             }));
         }
         match self.resources.iter().find(|(own, _)| own == name) {
-            Some((_, handler)) => Box::pin(ready(handler(params, state, cx))),
+            Some((_, handler)) => handler(params, state, cx),
             None => inner.on_resource(name, params, state, cx),
         }
     }

@@ -220,7 +220,8 @@ fn parsed_param<T: std::str::FromStr>(name: &str, value: &str) -> Result<T> {
         return Err(crate::Error::new(
             crate::ErrorKind::BadRequest,
             format!(
-                "the parameter `{name}` has {} bytes, more than {}",
+                "the parameter `{name}` has {} bytes, more than {}: a handler reads a longer one with \
+                 `cx.params().get(\"{name}\")`",
                 value.len(),
                 crate::ajax::PARAM_VALUE_LIMIT
             ),
@@ -806,6 +807,21 @@ impl<'r> EventContext<'r> {
     /// }
     /// ```
     ///
+    /// A longer value, such as a WebRTC description a script sends with `Bails.fire`, is read with
+    /// [`params`](Self::params), which only the request's body limit bounds (#1863); those of the page's own query come
+    /// first there. The handler sets a limit of its own:
+    ///
+    /// ```
+    /// use bails::{Error, ErrorKind, EventContext, Result};
+    ///
+    /// fn description<'r>(cx: &EventContext<'r>) -> Result<&'r str> {
+    ///     cx.params()
+    ///         .get("data")
+    ///         .filter(|data| data.len() <= 64 * 1024)
+    ///         .ok_or_else(|| Error::new(ErrorKind::BadRequest, "no description, or one too long"))
+    /// }
+    /// ```
+    ///
     /// # Errors
     ///
     /// An error of kind [`BadRequest`](crate::ErrorKind::BadRequest) when its value is longer than
@@ -1136,6 +1152,12 @@ impl<'r> EventContext<'r> {
         self.own_text(key, Some(args))
     }
 
+    /// The application's texts, to read one in another language than the request's, as an email's in its reader's
+    /// (#1868): see [`Texts::text_in`].
+    pub fn texts(&self) -> &Texts {
+        self.texts
+    }
+
     fn own_text(&self, key: &str, args: Option<&Args>) -> Result<String> {
         let (language, locale) = self.texts.of_component(self.given(), &self.language, &self.locale);
         self.texts.find(&language, locale, &self.scope, &self.path, key, args)
@@ -1244,7 +1266,7 @@ impl<'r> EventContext<'r> {
     /// Leaves `value` under `key` for the next page the browser shows, wherever the event takes it (#278): kept in the
     /// session, as [`message_on_next_page`](Self::message_on_next_page)'s messages are, until a component of a page
     /// takes it while it renders, with [`RenderContext::left_for_next_page`](crate::RenderContext::left_for_next_page),
-    /// then gone. A layer shows its own messages so, written on the server, with or without the client. A session keeps
+    /// or until its [`load`](DataPage::load) does, with [`PageContext::left_for_next_page`], then gone. A layer shows its own messages so, written on the server, with or without the client. A session keeps
     /// 64 of them at most, the newest.
     pub fn leave_for_next_page(&mut self, key: impl Into<String>, value: serde_json::Value) {
         self.session.lock().keep_for_next_page(key.into(), value);
@@ -2210,6 +2232,7 @@ impl<'r> EventContext<'r> {
         PageContext::of(self.parts, self.session, (&self.language, &self.locale))
             .with_routes(self.routes)
             .with_texts(self.texts, None)
+            .of_page(self.instance)
     }
 
     /// The value of type `T` the nearest component around the one the event is sent to gives, or that component itself

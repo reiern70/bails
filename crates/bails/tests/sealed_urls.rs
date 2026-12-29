@@ -8,7 +8,7 @@ use bails::{
     Answer, App, AppBuilder, Component, ComponentExt, Container, Download, ErrorKind, Handle, HtmlWriter, Label, Link,
     Markup, Mode, Page, PageContext, PageLink, RenderContext, Resource, ResourceContext, Result, Texts, template,
 };
-use bails_test::{StatusCode, Tester};
+use bails_test::{StatusCode, Tester, without_renders};
 use serde::{Deserialize, Serialize};
 
 const ORDER: Handle = Handle::new();
@@ -288,12 +288,12 @@ async fn a_push_token_does_not_show_the_parameters() {
 async fn a_component_s_resource_answers_at_a_sealed_url_and_is_downloaded() {
     let mut tester = Tester::new(sealed().build());
     tester.start::<OrderPage>(order(7, "lines")).await;
-    let state = tester.url().to_owned();
+    let own = tester.url().to_owned();
     tester.click("again").await;
-    let url = match tester.url().contains("s=") {
-        true => format!("{}&r=rows.csv&q=x", tester.url()),
-        false => panic!("{state} has no version"),
-    };
+    assert_eq!(tester.url(), own, "the event changed nothing (#1862)");
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    let state = without_renders(answer.state.as_deref().expect("its state"));
+    let url = format!("{own}?s={state}&r=rows.csv&q=x");
     // What its script asks for is its own, in the clear.
     assert_eq!(tester.fetch_url(url).await.text(), "7 x");
     tester.click("export").await;

@@ -157,8 +157,8 @@ use crate::request_body::{self, BodyStream, ResourceBody, Taken, Unread};
 use crate::session::SessionCell;
 use crate::text::Scope;
 use crate::{
-    Args, Body, ComponentPath, ContentHash, DataPage, Error, ErrorKind, Language, PageContext, Result, SessionData,
-    SessionGuard, SessionId, Texts,
+    Args, Body, ComponentPath, ContentHash, DataPage, Error, ErrorKind, InstanceId, Language, PageContext, Result,
+    SessionData, SessionGuard, SessionId, Texts,
 };
 
 /// The request header that brings the session's request token to a resource, for the requests that change things:
@@ -284,6 +284,8 @@ pub struct ResourceContext<'r> {
     uploads: &'r TempStore,
     /// The component whose resource is asked for; the root for a mounted resource.
     path: ComponentPath,
+    /// The page whose component's resource is asked for (#1861); none for a mounted resource.
+    instance: Option<InstanceId>,
     /// The templates the component sits in, found on the way down to it.
     scope: Scope,
     /// The values the components on the way down to it give, its own included, the nearest last (#230).
@@ -317,6 +319,7 @@ impl<'r> ResourceContext<'r> {
             texts,
             uploads,
             path: ComponentPath::root(),
+            instance: None,
             scope: Scope::default(),
             given: Gifts::new(),
         }
@@ -331,6 +334,12 @@ impl<'r> ResourceContext<'r> {
     /// The same context, for the resource of the component at `path` (#27).
     pub(crate) fn at(mut self, path: ComponentPath) -> Self {
         self.path = path;
+        self
+    }
+
+    /// The same context, for the resource of a component of the page `instance`.
+    pub(crate) fn of_page(mut self, instance: InstanceId) -> Self {
+        self.instance = Some(instance);
         self
     }
 
@@ -590,6 +599,7 @@ impl<'r> ResourceContext<'r> {
         PageContext::of(self.parts, self.session, (self.language, self.locale))
             .with_routes(self.routes)
             .with_texts(self.texts, None)
+            .of_page(self.instance)
     }
 
     /// The full URL of `url` (#475), a path such as `url_of` and `url_of_resource` write, with the scheme, the host and

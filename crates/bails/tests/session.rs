@@ -17,7 +17,7 @@ use bails::{
     MemorySessionStore, Mode, PageContext, Replaced, Resource, ResourceContext, Result, SealedSessionStore, SealingKey,
     SessionId, SessionKey, SessionStore, Texts, template,
 };
-use bails_test::{StatusCode, Tester};
+use bails_test::{StatusCode, Tester, without_renders};
 use bytes::Bytes;
 use http::header::ACCEPT_LANGUAGE;
 use serde::{Deserialize, Serialize};
@@ -234,6 +234,11 @@ impl SessionStore for Counting {
     }
 }
 
+/// The URL of the version the tester's page shows, which the address bar has only once an event changed the page (#1862).
+fn version_url(tester: &Tester) -> String {
+    format!("/home?s={}", without_renders(&meta(tester, "bails-state")))
+}
+
 /// The content of the page's `<meta name="…">` element.
 fn meta(tester: &Tester, name: &str) -> String {
     let start = format!("<meta name=\"{name}\" content=\"");
@@ -321,7 +326,7 @@ async fn a_login_renews_the_id_and_keeps_the_data() {
     let mut tester = Tester::new(builder().build());
     tester.start::<HomePage>(()).await;
     tester.click("visit").await;
-    let before = tester.url().to_owned();
+    let before = version_url(&tester);
     let (old_id, old_token) = (
         tester.cookie(SESSION_COOKIE).unwrap().to_owned(),
         meta(&tester, "bails-token"),
@@ -624,7 +629,7 @@ async fn a_session_whose_time_ran_out_starts_anew_under_a_new_id_and_its_pages_g
     );
     tester.start::<HomePage>(()).await;
     tester.click("visit").await;
-    let page = tester.url().to_owned();
+    let page = version_url(&tester);
     let (old, _) = id_cookie(&tester, SESSION_COOKIE);
     let old = SessionId::new(old);
     wait(400);
@@ -989,7 +994,7 @@ async fn the_sweep_tells_of_the_sessions_whose_time_ran_out_once_and_removes_the
     let mut tester = Tester::new(app.clone());
     tester.start::<HomePage>(()).await;
     tester.click("visit").await;
-    let page = tester.url().to_owned();
+    let page = version_url(&tester);
     let session = key(&mut tester).await;
     heard.take();
 

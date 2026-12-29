@@ -32,6 +32,20 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
   them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
   form sent a choice nobody had made and `required` never refused it.
+- `ComponentExt::with_resource_async` takes a handler that waits (#1860): a file kept in the database is read when it is
+  asked for, by a component of a page that checked already who may have it, in place of a mounted `Resource`.
+- `PageContext::page_key` gives the key of the page in its `init`, its `load` and its render (#1861), the one of
+  `EventContext::page_key` and of what a `ConnectionListener` hears, so a page finds its own row among those connected.
+  `PageContext::left_for_next_page` gives `load` what an event left for the page, so a `ListView` and a `visible_when`
+  show it.
+- An Ajax event that leaves the page's state as it was leaves the browser's URL as well (#1862): the first one gave a
+  page just opened the URL of its version. It saved no version already, whatever the event. To do: nothing, unless a test
+  or a script reads the version from the URL after such an event.
+- The error of `EventContext::param` for a value longer than 4096 bytes says how to read it, and so does its
+  documentation (#1863): with `cx.params().get(…)`.
+- A page that takes events without a session, with `StatelessEvents`, keeps what Serde skips in the state its `init` made
+  for the event's handler and for its components' resources (#1864): the token of a link in a `#[serde(skip)]` field was
+  empty there. A form that refuses its input, and an event that takes a component away, run `init` once more.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
 - **Bails Widgets**: a `Chart` draws a pie, `ChartKind::Pie`, with a legend of each part's value and share; `whole` says
@@ -48,6 +62,22 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   factor, black on white in every theme; its page tells the text to nobody but the camera.
 - **Bails Widgets**: `EventCalendar` shows events by month, week or day (#1889), each at its hour and those of the same
   time side by side, without JavaScript or a `style` attribute; its state's `days` are those whose events to load.
+- A text can be read in the language of somebody else than who sent the request, as an email in its reader's:
+  `Texts::text_in(&language, key, &args)`, of `cx.texts()` in a handler, `current::request()`'s `texts()` in a service,
+  and `app.texts()` in a task without a request (#1868).
+- In development, a panel's text that a plain key of the page or of its layout hides is logged, once, with both
+  templates and the key that words it on purpose (#1869): a panel's `title` showed the layout's, and nothing said so.
+- The texts can be edited in the application (#1870):
+  - a `TextSource` whose `overrides` says so changes the texts of the others, one value or attribute at a time, where a
+    text defined twice stays a problem otherwise;
+  - `Texts::entries` lists them all, with their patterns and arguments;
+  - `AsyncTextSource` is a source that waits, as for a query, given to `TextsBuilder::async_source` and read by
+    `build_async`, and `SourceText::text` makes one of its texts from a key and a pattern;
+  - `SharedTexts`, in every request's extensions and from `App::shared_texts`, has a handler read the texts again.
+- `Texts::check` compares the arguments a text takes in each language, and finds those of a text a template uses, which
+  gives none (#1871): `title = Rooms of { $owner }` passed it, and `App::reload_texts`, and the page answered 500. To
+  do, where a language has no use for an argument the others take, other than the `label` and `input` of a validation's
+  message: name it in a selector whose only variant is the default one.
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
