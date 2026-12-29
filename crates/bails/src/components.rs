@@ -3490,6 +3490,7 @@ impl<S: Send> Decorations<S> {
     }
 
     fn configure(&self, state: &S, configure: &mut Configure) {
+        configure.refused |= self.needs.iter().any(|need| need.shown() != Shown::Visible);
         for own in &self.configures {
             own(state, configure);
         }

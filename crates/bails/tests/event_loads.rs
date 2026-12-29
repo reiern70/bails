@@ -282,8 +282,10 @@ async fn a_navigator_hidden_since_takes_no_event() {
     let mut tester = started::<GONE>().await;
     LEFT.store(5, Ordering::Relaxed);
     tester.click("orders:top:navigation:next").await;
-    tester.assert_status(StatusCode::FORBIDDEN);
-    assert_eq!(loads::<GONE>(), (1, 0));
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_invisible("orders:top:navigation");
+    assert_eq!(loads::<GONE>(), (2, 1), "the event's count, then the page as it is now");
 }
 
 #[tokio::test]

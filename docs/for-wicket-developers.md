@@ -515,7 +515,8 @@ slot, chosen by a plain `if` on the state, where Wicket gives `new Fragment(id, 
 #158): its ids belong to the level around it, as Wicket's, and it renders while its child is visible, asking once. It
 also has an attribute form, `<p bails:enclosure="phone">`, whose element carries an id, so an Ajax update of the child
 alone shows or hides it, where Wicket needs the enclosure's own markup id or a `setOutputMarkupPlaceholderTag` around it.
-A component inside a hidden enclosure takes no request, as one that is not visible. A `Border` is a `#[template]` of
+A component inside a hidden enclosure takes no request, as one that is not visible: an event of one that the page showed
+and hides now, as its data changed since, runs nothing, and the browser gets the page as it is now (#1851). A `Border` is a `#[template]` of
 `<bails:border>` with `<bails:body/>` where the content goes: `Border::new(view).with_children(…)`, whose
 `body_visible_when` is `getBodyContainer().setVisible` (#943). Markup around a whole page is a
 [layout](layouts.md).

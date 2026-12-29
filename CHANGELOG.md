@@ -125,6 +125,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `sign_in::too_many_attempts()` the text of the refusal, in four languages.
 - `bails::format` writes a moment in a time zone, `DateTime::in_zone(moment, &zone)`, and `Arg::in_zone` gives it to a
   text; and a month with its year, `Month`: «December 2026», «diciembre de 2026» (#1872).
+- An event of a component that was hidden since the page was shown runs nothing, as before, and brings the page as it is
+  now in place of a bare `403` (#1851). One of a disabled component, or of one the access rule or a configure listener
+  hides, is still `403`. To do: a test that expects the `403` of a hidden component looks at the page instead.
 
 ## 0.2.0 (2026-12-26)
 

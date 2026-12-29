@@ -28,6 +28,8 @@ use crate::{Component, ComponentPath};
 pub struct Configure {
     visible: bool,
     enabled: bool,
+    /// Whether the access rule or a listener of the application hid or disabled it.
+    pub(crate) refused: bool,
 }
 
 impl Configure {
@@ -103,6 +105,7 @@ pub(crate) fn configured_in<S>(
     let mut configure = Configure {
         visible: component.is_visible(state),
         enabled: component.is_enabled(state),
+        refused: false,
     };
     component.configure(state, &mut configure);
     if let Some(scope) = &scope {
@@ -133,11 +136,13 @@ fn restrict(scope: &crate::current::Scope, component: &'static str, path: &str, 
     if listeners.is_empty() {
         return;
     }
+    let before = *configure;
     let path = ComponentPath::walked(path);
     let info = ComponentInfo::new(&path, component, scope.mode());
     for named in listeners {
         named.listener.configuring(&info, &mut Configuring::new(configure));
     }
+    configure.refused |= (before.visible && !configure.visible) || (before.enabled && !configure.enabled);
 }
 
 /// The configure answer of `component`, the child of a widget at `path`, for a widget that asks of its own children.

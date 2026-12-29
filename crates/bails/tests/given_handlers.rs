@@ -403,15 +403,20 @@ async fn a_component_resource_reads_what_is_given_around_its_component() {
 
 #[tokio::test]
 async fn an_event_to_a_hidden_or_disabled_component_is_refused_before_any_component_is_asked() {
-    for (switch, path) in [("hide", "outer:flip:inside"), ("disable", "outer:off:dim")] {
+    // A hidden one's event brings the page as it is now (#1851).
+    for (switch, path, status) in [
+        ("hide", "outer:flip:inside", StatusCode::OK),
+        ("disable", "outer:off:dim", StatusCode::FORBIDDEN),
+    ] {
         let (mut tester, run) = desk(true).await;
+        tester.set_follow_redirects(false);
         // The handler changes the state and keeps the page, so the link is still there to click.
         tester.click(switch).await;
         assert_eq!(asked(run), Vec::<&str>::new());
 
         tester.click(path).await;
 
-        tester.assert_status(StatusCode::FORBIDDEN);
+        tester.assert_status(status);
         assert_eq!(asked(run), Vec::<&str>::new(), "{path}");
     }
 }

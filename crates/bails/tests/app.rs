@@ -843,10 +843,13 @@ async fn events_the_page_does_not_offer_are_refused() {
     let mut browser = Browser::new(app());
     let page = browser.get("/customers/42").await;
 
-    assert_eq!(
-        browser.fire(&page, "/customers/42", "secret.click").await.status,
-        StatusCode::FORBIDDEN,
-        "a hidden component"
+    let hidden = browser.fire(&page, "/customers/42", "secret.click").await;
+    assert_eq!(hidden.status, StatusCode::SEE_OTHER, "a hidden component (#1851)");
+    let shown = browser.get(hidden.location()).await;
+    assert!(
+        !shown.body.contains("secret"),
+        "its handler did not run: {}",
+        shown.body
     );
     assert_eq!(
         browser.fire(&page, "/customers/42", "nothing.click").await.status,
