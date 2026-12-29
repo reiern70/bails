@@ -13,6 +13,9 @@ mod keys;
 #[path = "suite/audit.rs"]
 mod audit;
 
+#[path = "suite/letters.rs"]
+mod letters;
+
 #[path = "suite/list.rs"]
 mod list;
 
@@ -639,7 +642,7 @@ async fn the_records_of_postgres_read_the_label_of_a_reference() {
     for sql in [keys::PRICE, keys::CURRENCIES] {
         sqlx::query(sql).execute(&pool).await.expect("the prices are ready");
     }
-    let currency = Join::new("currency", "currency", "name").key("code");
+    let currency = Join::new("currency", "currency", "name").key("code").searched(["name"]);
     let prices: SqlCrud<bails_sqlx::Postgres, keys::Price> = SqlCrud::new(pool.clone(), price_table(currency.clone()));
     keys::check_labels(Arc::new(keys::Prices(prices))).await;
     let prices: SqlCrud<bails_sqlx::Postgres, keys::Price> =
@@ -805,6 +808,23 @@ async fn the_rows_of_a_table_of_postgres_without_a_key_are_listed_by_their_place
         .filter("level", "level", Filtered::Values);
     let lines: SqlList<bails_sqlx::Postgres, list::Line> = SqlList::new(pool, table).placed_by(["line", "level"]);
     list::check(Arc::new(list::Listed(lines))).await;
+}
+
+#[tokio::test]
+async fn the_list_of_postgres_leaves_out_the_columns_its_table_says() {
+    let schema = letters::letter("BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY", "BYTEA", '"');
+    let (_container, pool) = postgres(&schema).await;
+    let records: SqlCrud<bails_sqlx::Postgres, letters::Letter> = SqlCrud::new(pool.clone(), letters::table());
+    let placed: SqlList<bails_sqlx::Postgres, letters::Letter> =
+        SqlList::new(pool.clone(), letters::table()).placed_by(["id"]);
+    let placed = Arc::new(letters::Listed(placed));
+    letters::check(Arc::new(letters::Letters(records)), placed, async || {
+        sqlx::query("UPDATE letter SET seal = '\\x010203' WHERE id = 1")
+            .execute(&pool)
+            .await
+            .expect("a seal is written");
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -1087,6 +1107,7 @@ async fn check_records_on_mysql(server: &str) {
     check_keys_on_mysql(server).await;
     check_audit_on_mysql(server).await;
     check_refused_on_mysql(server).await;
+    check_letters_on_mysql(server).await;
 
     let pool = mysql(server, "records_list", &[list::LOG, list::LINES]).await;
     let table = Table::new("import_log")
@@ -1095,6 +1116,21 @@ async fn check_records_on_mysql(server: &str) {
         .filter("level", "level", Filtered::Values);
     let lines: SqlList<MySql, list::Line> = SqlList::new(pool, table).placed_by(["line", "level"]);
     list::check(Arc::new(list::Listed(lines))).await;
+}
+
+async fn check_letters_on_mysql(server: &str) {
+    let schema = letters::letter("BIGINT AUTO_INCREMENT PRIMARY KEY", "BLOB", '`');
+    let pool = mysql(server, "records_letters", &[&schema]).await;
+    let records: SqlCrud<MySql, letters::Letter> = SqlCrud::new(pool.clone(), letters::table());
+    let placed: SqlList<MySql, letters::Letter> = SqlList::new(pool.clone(), letters::table()).placed_by(["id"]);
+    let placed = Arc::new(letters::Listed(placed));
+    letters::check(Arc::new(letters::Letters(records)), placed, async || {
+        sqlx::query("UPDATE letter SET seal = X'010203' WHERE id = 1")
+            .execute(&pool)
+            .await
+            .expect("a seal is written");
+    })
+    .await;
 }
 
 async fn check_refused_on_mysql(server: &str) {
@@ -1163,7 +1199,7 @@ async fn check_keys_on_mysql(server: &str) {
 
     let statements = [&code(keys::CURRENCY), &code(keys::PRICE), keys::CURRENCIES];
     let pool = mysql(server, "records_labels", &statements).await;
-    let currency = Join::new("currency", "currency", "name").key("code");
+    let currency = Join::new("currency", "currency", "name").key("code").searched(["name"]);
     let prices: SqlCrud<MySql, keys::Price> = SqlCrud::new(pool.clone(), price_table(currency.clone()));
     keys::check_labels(Arc::new(keys::Prices(prices))).await;
     let prices: SqlCrud<MySql, keys::Price> = SqlCrud::new(pool, price_table(currency.read_when(|_| false)));
