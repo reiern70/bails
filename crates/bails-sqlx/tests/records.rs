@@ -11,6 +11,9 @@ mod keys;
 #[path = "suite/audit.rs"]
 mod audit;
 
+#[path = "suite/letters.rs"]
+mod letters;
+
 #[path = "suite/list.rs"]
 mod list;
 
@@ -428,6 +431,30 @@ async fn the_records_of_sqlite_are_kept_to_a_condition_or_to_none() {
         let fetched = suite::tester(&notes, user).fetch::<suite::Run>(rows()).await;
         assert_eq!(fetched.status(), status, "{}", fetched.text());
     }
+}
+
+#[tokio::test]
+async fn the_list_of_sqlite_leaves_out_the_columns_its_table_says() {
+    let pool = memory(&letters::letter("INTEGER PRIMARY KEY", "BLOB", '"')).await;
+    let records: SqlCrud<Sqlite, letters::Letter> = SqlCrud::new(pool.clone(), letters::table());
+    let placed: SqlList<Sqlite, letters::Letter> = SqlList::new(pool.clone(), letters::table()).placed_by(["id"]);
+    let placed = Arc::new(letters::Listed(placed));
+    letters::check(Arc::new(letters::Letters(records)), placed, async || {
+        sqlx::query("UPDATE letter SET seal = X'010203' WHERE id = 1")
+            .execute(&pool)
+            .await
+            .expect("a seal is written");
+    })
+    .await;
+
+    let wrong = letters::table().unlisted(["text"]);
+    let wrong: Arc<dyn Ops> = Arc::new(letters::Letters(SqlCrud::<Sqlite, letters::Letter>::new(pool, wrong)));
+    let refused = suite::tester(&wrong, None).fetch::<suite::Run>(suite::op("rows")).await;
+    assert_eq!(
+        refused.status(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "the table has no column `text`"
+    );
 }
 
 /// A file deleted when the test ends, with SQLite's journal.

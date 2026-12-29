@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::marker::PhantomData;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bails::Keyed;
 use bails::data::filter::Filters;
@@ -12,7 +12,7 @@ use sqlx::{Encode, FromRow, Pool, Type};
 
 use super::{
     RecordsDialect, RecordsSql, Table, Values, bigint, column_name, counted, counted_at_once, failed, filtered,
-    grouped, shares, statement, where_clause,
+    grouped, listed, shares, statement, where_clause,
 };
 use crate::Dialect;
 
@@ -45,6 +45,7 @@ pub struct SqlList<D: Dialect, R> {
     pool: Pool<D::Database>,
     table: Arc<Table>,
     placed_by: Arc<[&'static str]>,
+    listed: Arc<OnceLock<String>>,
     record: PhantomData<fn() -> R>,
 }
 
@@ -54,6 +55,7 @@ impl<D: Dialect, R> Clone for SqlList<D, R> {
             pool: self.pool.clone(),
             table: self.table.clone(),
             placed_by: self.placed_by.clone(),
+            listed: self.listed.clone(),
             record: PhantomData,
         }
     }
@@ -76,6 +78,7 @@ impl<D: Dialect, R> SqlList<D, R> {
             pool,
             table: Arc::new(table),
             placed_by: Arc::new([]),
+            listed: Arc::default(),
             record: PhantomData,
         }
     }
@@ -116,15 +119,15 @@ impl<D: RecordsDialect, R> SqlList<D, R> {
 
     /// The statement that reads a page of all the rows, in their places: a row's is how many the page skips and its
     /// own in the page, so the database numbers no other (#1805). Its parameters are how many rows it skips, how many
-    /// it reads, and how many it skips again.
-    fn page(&self, cx: &PageContext<'_>) -> String {
+    /// it reads, and how many it skips again. It reads the columns `listed`.
+    fn page(&self, listed: &str, cx: &PageContext<'_>) -> String {
         let order = self.order();
         let place = D::whole(&format!("ROW_NUMBER() OVER ({order}) + ?"));
         let labels: String = (self.table.labels::<D>(PLACED, cx))
             .map(|label| format!(", {label}"))
             .collect();
         format!(
-            "SELECT *, {place} AS {PLACE}{labels} FROM (SELECT * FROM {} {order} LIMIT ? OFFSET ?) AS {PLACED} \
+            "SELECT {listed}, {place} AS {PLACE}{labels} FROM (SELECT * FROM {} {order} LIMIT ? OFFSET ?) AS {PLACED} \
              ORDER BY {PLACE} ASC",
             self.table.name
         )
@@ -169,14 +172,20 @@ where
             let column = self.table.sorted_by(&sort.key)?;
             Some((self.table.ordered::<D>(column, cx)?, sort.order))
         });
+        let listed = listed::<D>(&self.pool, &self.table, &self.listed).await?;
         let (first, count) = (bigint(query.first), bigint(query.count));
         let sql = if conditions.is_empty() && sort.is_none() {
             values.add(first).add(count).add(first);
-            self.page(cx)
+            self.page(&listed, cx)
         } else {
             values.add(count).add(first);
             let ties = format!("{PLACE} ASC");
-            (self.table).page::<D>(&self.placed(), &conditions, sort, &ties, false, cx)
+            let listed = if listed == "*" {
+                listed
+            } else {
+                format!("{listed}, {PLACE}")
+            };
+            (self.table).page::<D>(&self.placed(), &listed, &conditions, sort, &ties, false, cx)
         };
         let sql = statement::<D>(&sql);
         let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
@@ -192,7 +201,7 @@ where
         }
         let mut values = Values::new();
         values.add(first).add(1_i64).add(first);
-        let sql = statement::<D>(&self.page(cx));
+        let sql = statement::<D>(&self.page("*", cx));
         let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;

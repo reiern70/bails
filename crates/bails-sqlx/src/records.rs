@@ -169,7 +169,7 @@ use std::fmt::Write as _;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bails::data::facet::{MAX_FACET_VALUES, NO, YES};
 use bails::data::filter::{Criterion, Filters, Number};
@@ -180,7 +180,10 @@ use bails::data::{
 };
 use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
 use sqlx::error::{BoxDynError, DatabaseError};
-use sqlx::{Arguments, AssertSqlSafe, Database, Decode, Encode, FromRow, Pool, Row, Type};
+use sqlx::{
+    Arguments, AssertSqlSafe, Column, Database, Decode, Encode, Executor, FromRow, Pool, Row, SqlSafeStr, Statement,
+    Type,
+};
 
 use crate::{Counted, Dialect, create_unless_there, numbered};
 
@@ -763,6 +766,7 @@ pub struct Table {
     shown: Vec<(&'static str, ShownAs, &'static str)>,
     unlogged: Vec<&'static str>,
     marked: Option<&'static str>,
+    unlisted: Vec<&'static str>,
 }
 
 impl Table {
@@ -790,6 +794,7 @@ impl Table {
             shown: Vec::new(),
             unlogged: Vec::new(),
             marked: None,
+            unlisted: Vec::new(),
         }
     }
 
@@ -899,6 +904,37 @@ impl Table {
     /// bytes, an `i64`.
     pub fn shown(mut self, column: &'static str, shown: ShownAs, read_as: &'static str) -> Self {
         self.shown.push((column_name(column), shown, column_name(read_as)));
+        self
+    }
+
+    /// The same table, whose list does not read `columns` (#1829), such as the body of an email or the value of a secret:
+    /// the rows of a page come without them, and a record found by its key with them. The record reads them all the same,
+    /// so it says what it has without one: `#[sqlx(default)]` in `sqlx`'s derive of [`FromRow`]. What describes a column,
+    /// as the size [`shown`](Self::shown) of a file, is read for a page still.
+    ///
+    /// The names of the other columns are asked of the database once, by the first page.
+    ///
+    /// ```
+    /// use bails_sqlx::records::{ShownAs, Table};
+    ///
+    /// let table = Table::new("email")
+    ///     .columns(["subject", "body"])
+    ///     .shown("attachment", ShownAs::Size, "attachment_size")
+    ///     .unlisted(["body", "attachment"]);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When one of `columns` is the key: a mistake of the code. One the table does not have is an error of each page.
+    pub fn unlisted(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
+        self.unlisted = columns.into_iter().map(column_name).collect();
+        for column in &self.unlisted {
+            assert!(
+                !self.key.contains(column),
+                "the list of the table `{}` reads its key `{column}`",
+                self.name
+            );
+        }
         self
     }
 
@@ -1079,10 +1115,12 @@ impl Table {
     /// of `ties`; its last two parameters are how many rows it reads and how many it skips. The labels are read of
     /// the rows of the page alone, outside the subquery that finds them: beside it, the database would read them of
     /// each row it skips or sorts too (#1802). A sort by a label joins the other table instead. With `counted`, each
-    /// row has the number of all the rows as [`FOUND_ROWS`].
+    /// row has the number of all the rows as [`FOUND_ROWS`]. Of the columns of `source`, a row has those [`listed`].
+    #[allow(clippy::too_many_arguments)]
     fn page<D: RecordsDialect>(
         &self,
         source: &str,
+        listed: &str,
         conditions: &[String],
         sort: Option<(Ordered<'_>, SortOrder)>,
         ties: &str,
@@ -1121,16 +1159,22 @@ impl Table {
         } else {
             String::new()
         };
+        let labels: String = self.labels::<D>(PAGE, cx).map(|label| format!(", {label}")).collect();
+        // The labels and the order may look at a column the list does not read.
+        let read = if labels.is_empty() { listed } else { "*" };
         let page = format!(
-            "SELECT *{number} FROM {source}{joined}{} ORDER BY {order} LIMIT ? OFFSET ?",
+            "SELECT {read}{number} FROM {source}{joined}{} ORDER BY {order} LIMIT ? OFFSET ?",
             where_clause(conditions)
         );
-        let labels: String = self.labels::<D>(PAGE, cx).map(|label| format!(", {label}")).collect();
         if labels.is_empty() {
-            page
-        } else {
-            format!("SELECT *{labels} FROM ({page}) AS {PAGE} ORDER BY {order}")
+            return page;
         }
+        let number = if counted && listed != "*" {
+            format!(", {FOUND_ROWS}")
+        } else {
+            String::new()
+        };
+        format!("SELECT {listed}{number}{labels} FROM ({page}) AS {PAGE} ORDER BY {order}")
     }
 
     /// The conditions that the key's columns hold the values bound next.
@@ -1157,6 +1201,45 @@ impl Table {
             .find(|(other, _)| *other == key)
             .map(|(_, column)| *column)
     }
+}
+
+/// The columns a list of `table` reads of its rows, in SQL: all of them, or those the database says it has but the
+/// [unlisted](Table::unlisted), whose names `known` keeps from then on.
+///
+/// # Errors
+///
+/// When the database does not tell them, or one of the unlisted is not among them, which the list would then read.
+async fn listed<D>(pool: &Pool<D::Database>, table: &Table, known: &OnceLock<String>) -> Result<String>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+{
+    if table.unlisted.is_empty() {
+        return Ok("*".to_owned());
+    }
+    if let Some(known) = known.get() {
+        return Ok(known.clone());
+    }
+    let sql = statement::<D>(&format!("SELECT * FROM {}", table.name));
+    let mut columns = D::Database::columns(pool, sql).await.map_err(failed)?;
+    for unlisted in &table.unlisted {
+        let name = bare(unlisted);
+        let before = columns.len();
+        columns.retain(|column| !column.eq_ignore_ascii_case(&name));
+        if columns.len() == before {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the table `{}` has no column `{unlisted}`, which its list leaves out",
+                    table.name
+                ),
+            ));
+        }
+    }
+    let quoted: Vec<String> = (columns.iter())
+        .map(|column| format!("\"{}\"", column.replace('"', "\"\"")))
+        .collect();
+    Ok(known.get_or_init(|| quoted.join(", ")).clone())
 }
 
 /// What a sort of a [`Table`] orders by.
@@ -1687,6 +1770,10 @@ pub trait RecordsSql: Database {
         arguments: Self::Arguments,
     ) -> BoxFuture<'c, sqlx::Result<u64>>;
 
+    /// The names of the columns of the rows `sql` gives, which is not run.
+    #[doc(hidden)]
+    fn columns<'a>(pool: &'a Pool<Self>, sql: String) -> BoxFuture<'a, sqlx::Result<Vec<String>>>;
+
     #[doc(hidden)]
     fn number(row: &Self::Row, column: &str) -> sqlx::Result<i64>;
 
@@ -1772,6 +1859,17 @@ macro_rules! records_sql {
                         .execute(connection)
                         .await?;
                     Ok(crate::sql::RowsAffected::rows_affected(&done))
+                })
+            }
+
+            fn columns<'a>(pool: &'a Pool<Self>, sql: String) -> BoxFuture<'a, sqlx::Result<Vec<String>>> {
+                Box::pin(async move {
+                    let prepared = pool.prepare(AssertSqlSafe(sql).into_sql_str()).await?;
+                    Ok(prepared
+                        .columns()
+                        .iter()
+                        .map(|column| column.name().to_owned())
+                        .collect())
                 })
             }
 
@@ -1926,6 +2024,8 @@ pub struct SqlCrud<D: Dialect, R, N = ()> {
     table: Arc<Table>,
     scopes: Arc<[Arc<Scope<D::Database>>]>,
     audit: Option<Arc<Audit>>,
+    /// The columns its list reads, once a page asked for them: see [`listed`].
+    listed: Arc<OnceLock<String>>,
     record: PhantomData<fn() -> (R, N)>,
 }
 
@@ -1936,6 +2036,7 @@ impl<D: Dialect, R, N> Clone for SqlCrud<D, R, N> {
             table: self.table.clone(),
             scopes: self.scopes.clone(),
             audit: self.audit.clone(),
+            listed: self.listed.clone(),
             record: PhantomData,
         }
     }
@@ -1975,6 +2076,7 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
             table: Arc::new(table),
             scopes: Arc::new([]),
             audit: None,
+            listed: Arc::default(),
             record: PhantomData,
         }
     }
@@ -2010,6 +2112,7 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
             table: self.table,
             scopes: self.scopes,
             audit: self.audit,
+            listed: self.listed,
             record: PhantomData,
         }
     }
@@ -2754,11 +2857,13 @@ where
         conditions.extend(self.filtered(query.filter, &mut values, cx)?);
         values.add(bigint(query.count)).add(bigint(query.first));
         let sort = self.sort_of(query, cx);
-        let sql = statement::<D>(
-            &self
-                .table
-                .page::<D>(self.table.name, &conditions, sort, &self.ties(), false, cx),
-        );
+        let listed = listed::<D>(&self.pool, &self.table, &self.listed).await?;
+        let sql =
+            statement::<D>(
+                &self
+                    .table
+                    .page::<D>(self.table.name, &listed, &conditions, sort, &self.ties(), false, cx),
+            );
         let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
@@ -2824,7 +2929,8 @@ where
             where_clause(&conditions)
         );
         let sort = self.sort_of(query, cx);
-        let sql = statement::<D>(&self.table.page::<D>(&found, &[], sort, &self.ties(), true, cx));
+        let listed = listed::<D>(&self.pool, &self.table, &self.listed).await?;
+        let sql = statement::<D>(&(self.table).page::<D>(&found, &listed, &[], sort, &self.ties(), true, cx));
         let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;

@@ -87,6 +87,11 @@ SqlCrud::new(pool, table).scope_where(|cx| {
 })
 ```
 
+The search looks in the columns `searched` names, and in those of the row a reference points at when its join does, as
+`Join::new("user_id", "user", "name").searched(["name", "email"])`. The list reads every column of its rows but those
+`Table::unlisted` names, such as the body of an email, which only a record opened reads; the record's `FromRow` says
+what it has without them, as `#[sqlx(default)]` does.
+
 A table that keeps its deleted rows names the column that marks them, a boolean:
 `Table::marks_deleted("deleted")`. A delete then writes `TRUE` into it, and no other statement sees the row again.
 
