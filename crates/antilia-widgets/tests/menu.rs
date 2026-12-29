@@ -955,12 +955,10 @@ async fn the_items_their_labels_and_the_bar_s_name_come_from_the_state() {
     // Opening the recipes drops the trips from the state, while the page still shows them.
     tester.click("menu:book_b1").await;
     tester.assert_status(StatusCode::OK).assert_text("open", "b1");
-    let opened = tester.url().to_owned();
 
+    // The item is no longer the page's: its click opens nothing, and brings the page as it is now (#1851).
     tester.click("menu:book_b2").await;
-    tester.assert_status(StatusCode::FORBIDDEN);
-
-    tester.get(&opened).await;
+    tester.assert_status(StatusCode::OK).assert_text("open", "b1");
     assert!(link(&tester, &menu, "book_b2").is_none());
     assert!(
         link(&tester, &menu, "notebooks")
