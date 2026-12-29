@@ -345,7 +345,8 @@ async fn only_a_manager_closes_the_desk() {
   sign-in page in the proxy in front of the application, or count the failures of each name and address.
 - **Serve it over HTTPS**, or the password crosses the network in clear: see [Deploying](deploying.md).
 - Since 0.2.0 there is a panel that does this page's work, `bails::sign_in::SignInPanel`, with a limit of the attempts,
-  a «stay signed in» and its texts in four languages.
+  a «stay signed in» and its texts in four languages. For another form that costs something each time, as one that sends
+  an email, `bails::sign_in::AttemptLimit` counts every attempt.
 - The documentation of [`bails::access`](https://docs.rs/bails/latest/bails/access/) and of
   [`bails::session`](https://docs.rs/bails/latest/bails/session/) has the rest. An application behind the sign-in of
   another shows how in [One sign-in](migrating-from-wicket.md#one-sign-in).

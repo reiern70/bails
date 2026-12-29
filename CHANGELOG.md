@@ -88,6 +88,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   one named with `submits`, or to be a `Link`.
 - `ButtonOptions::new("")` of Bails Widgets writes no empty label, which moved the template's text from the middle of a
   button drawn with `drawn_as_button` (#1855).
+- `sign_in::AttemptLimit` limits the attempts at anything a form does, such as sending an email (#1874): each one counts,
+  by a key and by the client's address, with a number for each. `EventContext::counted_address` is that address, and
+  `sign_in::too_many_attempts()` the text of the refusal, in four languages.
 
 ## 0.2.0 (2026-12-26)
 

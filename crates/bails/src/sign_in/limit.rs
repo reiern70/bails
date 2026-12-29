@@ -1,4 +1,5 @@
-//! The limit on the attempts to sign in: [`SignInLimit`], and the attempts it lets through, [`SignInAttempt`].
+//! The limits on attempts: [`AttemptLimit`], where each one counts, and [`SignInLimit`], where those that fail do, with
+//! the attempts it lets through, [`SignInAttempt`].
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
@@ -14,6 +15,39 @@ const MAX_COUNTS: usize = 10_000;
 
 /// How many times the failures of one name an address may have, whatever the names.
 const NAMES_PER_ADDRESS: u32 = 10;
+
+/// A limit on the attempts at anything a form does (#1874), such as sending an email: so many for a key, as the email's
+/// address, from a client's address, and so many from that address whatever the keys, within a window that starts with
+/// the first. Each attempt it lets through counts, whatever comes of it; for a sign-in, where only the failed ones do,
+/// there is [`SignInLimit`].
+///
+/// ```
+/// use std::sync::LazyLock;
+/// use std::time::Duration;
+/// use bails::EventContext;
+/// use bails::sign_in::{AttemptLimit, too_many_attempts};
+///
+/// static LIMIT: LazyLock<AttemptLimit> = LazyLock::new(|| AttemptLimit::new(3, 20, Duration::from_secs(60 * 60)));
+///
+/// fn send_link(email: &str, cx: &mut EventContext<'_>) {
+///     if !LIMIT.admits(cx.counted_address(), email) {
+///         return cx.error(too_many_attempts());
+///     }
+///     // Send the email.
+/// }
+/// ```
+///
+/// Its clones share their counts, which are this server's alone, in memory: the application makes one limit and keeps
+/// it. The client's address is the one [`EventContext::counted_address`](crate::EventContext::counted_address) gives,
+/// so behind a proxy the application says so with [`Https::behind_proxy`](crate::https::Https::behind_proxy). An IPv6
+/// address counts by its first 64 bits. Without an address, a key is counted alone, and anyone can use its attempts up.
+#[derive(Clone, Debug)]
+pub struct AttemptLimit {
+    of_key: u32,
+    of_address: u32,
+    window: Duration,
+    counts: Arc<Mutex<HashMap<Key, Count>>>,
+}
 
 /// A limit on the failed attempts to sign in (#1593), for [`SignInPanel::limit`](super::SignInPanel::limit): so many
 /// for a user name from an address, and ten times as many from an address whatever the names, within a window that
@@ -35,22 +69,18 @@ const NAMES_PER_ADDRESS: u32 = 10;
 /// requests whose client the proxy's headers leave in doubt. An IPv6 address counts by its first 64 bits. Without an
 /// address, a name is counted alone, and anyone can use its attempts up.
 #[derive(Clone, Debug)]
-pub struct SignInLimit {
-    failures: u32,
-    window: Duration,
-    counts: Arc<Mutex<HashMap<Key, Count>>>,
-}
+pub struct SignInLimit(AttemptLimit);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Key {
     client: Option<IpAddr>,
-    /// The hash of the name, `None` for every name of the address.
-    name: Option<[u8; 32]>,
+    /// The hash of the application's key, `None` for every key of the address.
+    of: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Count {
-    failures: u32,
+    attempts: u32,
     since: Instant,
 }
 
@@ -59,7 +89,7 @@ struct Count {
 #[derive(Debug)]
 #[must_use = "the attempt counts as failed until it is told that it succeeded"]
 pub struct SignInAttempt {
-    limit: SignInLimit,
+    limit: AttemptLimit,
     name: Key,
     address: Option<Key>,
 }
@@ -84,80 +114,61 @@ impl SignInAttempt {
     }
 }
 
-impl SignInLimit {
-    /// A limit of `failures` failed attempts for a name from an address, within `window`.
+impl AttemptLimit {
+    /// A limit of `of_key` attempts for a key from an address, and of `of_address` from an address whatever the keys,
+    /// within `window`.
     ///
     /// # Panics
     ///
-    /// When `failures` or `window` is zero.
-    pub fn new(failures: u32, window: Duration) -> Self {
-        assert!(failures > 0, "a limit lets one attempt through at least");
+    /// When `of_key`, `of_address` or `window` is zero.
+    pub fn new(of_key: u32, of_address: u32, window: Duration) -> Self {
+        assert!(
+            of_key > 0 && of_address > 0,
+            "a limit lets one attempt through at least"
+        );
         assert!(!window.is_zero(), "the window of a limit lasts some time");
         Self {
-            failures,
+            of_key,
+            of_address,
             window,
             counts: Arc::default(),
         }
     }
 
-    /// Counts an attempt to sign in as `name` from `client` before it is checked, so that many at once do not pass
-    /// together; `None` when there were too many. For a sign-in form of the application's own, as
-    /// [`SignInPanel`](super::SignInPanel) does it for its:
-    ///
-    /// ```
-    /// use bails::EventContext;
-    /// use bails::app::{ClientAddress, PeerAddress};
-    /// use bails::sign_in::SignInLimit;
-    ///
-    /// # fn check(name: &str, password: &str) -> bool { false }
-    /// fn sign_in(limit: &SignInLimit, name: &str, password: &str, cx: &mut EventContext<'_>) {
-    ///     // A client whose address the proxies do not say for certain counts by its proxy's, never by none.
-    ///     let client = cx
-    ///         .extension::<ClientAddress>()
-    ///         .map(|client| client.0)
-    ///         .or_else(|| cx.extension::<PeerAddress>().map(|peer| peer.0.ip()));
-    ///     let Some(attempt) = limit.begin(client, name) else {
-    ///         return cx.error("Too many attempts. Wait a while before you try again.");
-    ///     };
-    ///     if !check(name, password) {
-    ///         return cx.error("The name or the password is wrong.");
-    ///     }
-    ///     attempt.succeeded();
-    ///     cx.renew_session();
-    /// }
-    /// ```
-    pub fn begin(&self, client: Option<IpAddr>, name: &str) -> Option<SignInAttempt> {
+    /// Whether an attempt at `key` from `client` is within the limit, and counts it then; one refused does not count.
+    /// Keys that differ in case, or in the spaces around them, are the same.
+    #[must_use = "an attempt past the limit is the caller's to refuse"]
+    pub fn admits(&self, client: Option<IpAddr>, key: &str) -> bool {
+        self.take(client, key).is_some()
+    }
+
+    /// Counts an attempt; the keys it counts by, that of `key` and that of the address, or `None` past the limit.
+    fn take(&self, client: Option<IpAddr>, key: &str) -> Option<(Key, Option<Key>)> {
         let client = client.map(network);
-        let attempt = SignInAttempt {
-            limit: self.clone(),
-            name: Key {
-                client,
-                name: Some(Sha256::digest(name.trim().to_lowercase()).into()),
-            },
-            address: client.is_some().then_some(Key { client, name: None }),
+        let of_key = Key {
+            client,
+            of: Some(Sha256::digest(key.trim().to_lowercase()).into()),
         };
+        let of_address = client.is_some().then_some(Key { client, of: None });
         let mut counts = self.lock();
         let now = Instant::now();
-        let failures = |key: &Key| {
+        let attempts = |key: &Key| {
             let count = counts.get(key).filter(|count| self.is_running(count, now));
-            count.map_or(0, |count| count.failures)
+            count.map_or(0, |count| count.attempts)
         };
-        let of_address = self.failures.saturating_mul(NAMES_PER_ADDRESS);
-        if failures(&attempt.name) >= self.failures
-            || attempt.address.as_ref().is_some_and(|key| failures(key) >= of_address)
-        {
+        if attempts(&of_key) >= self.of_key || of_address.is_some_and(|key| attempts(&key) >= self.of_address) {
             return None;
         }
-        self.count(&mut counts, attempt.name, now);
-        if let Some(address) = attempt.address {
+        self.count(&mut counts, of_key, now);
+        if let Some(address) = of_address {
             self.count(&mut counts, address, now);
         }
-        Some(attempt)
+        Some((of_key, of_address))
     }
 
     fn count(&self, counts: &mut HashMap<Key, Count>, key: Key, now: Instant) {
         if let Some(count) = counts.get_mut(&key).filter(|count| self.is_running(count, now)) {
-            count.failures = count.failures.saturating_add(1);
+            count.attempts = count.attempts.saturating_add(1);
             return;
         }
         if counts.len() >= MAX_COUNTS {
@@ -171,7 +182,7 @@ impl SignInLimit {
         counts.insert(
             key,
             Count {
-                failures: 1,
+                attempts: 1,
                 since: now,
             },
         );
@@ -186,9 +197,53 @@ impl SignInLimit {
     }
 }
 
+impl SignInLimit {
+    /// A limit of `failures` failed attempts for a name from an address, within `window`.
+    ///
+    /// # Panics
+    ///
+    /// When `failures` or `window` is zero.
+    pub fn new(failures: u32, window: Duration) -> Self {
+        Self(AttemptLimit::new(
+            failures,
+            failures.saturating_mul(NAMES_PER_ADDRESS),
+            window,
+        ))
+    }
+
+    /// Counts an attempt to sign in as `name` from `client` before it is checked, so that many at once do not pass
+    /// together; `None` when there were too many. For a sign-in form of the application's own, as
+    /// [`SignInPanel`](super::SignInPanel) does it for its:
+    ///
+    /// ```
+    /// use bails::EventContext;
+    /// use bails::sign_in::{SignInLimit, too_many_attempts};
+    ///
+    /// # fn check(name: &str, password: &str) -> bool { false }
+    /// fn sign_in(limit: &SignInLimit, name: &str, password: &str, cx: &mut EventContext<'_>) {
+    ///     let Some(attempt) = limit.begin(cx.counted_address(), name) else {
+    ///         return cx.error(too_many_attempts());
+    ///     };
+    ///     if !check(name, password) {
+    ///         return cx.error("The name or the password is wrong.");
+    ///     }
+    ///     attempt.succeeded();
+    ///     cx.renew_session();
+    /// }
+    /// ```
+    pub fn begin(&self, client: Option<IpAddr>, name: &str) -> Option<SignInAttempt> {
+        let (name, address) = self.0.take(client, name)?;
+        Some(SignInAttempt {
+            limit: self.0.clone(),
+            name,
+            address,
+        })
+    }
+}
+
 fn uncount(counts: &mut HashMap<Key, Count>, key: Key) {
     if let Some(count) = counts.get_mut(&key) {
-        count.failures = count.failures.saturating_sub(1);
+        count.attempts = count.attempts.saturating_sub(1);
     }
 }
 
@@ -238,6 +293,24 @@ mod tests {
     }
 
     #[test]
+    fn each_attempt_counts_by_its_key_and_by_its_address_with_a_number_of_its_own() {
+        let limit = AttemptLimit::new(2, 3, Duration::from_secs(600));
+        let here = address("203.0.113.9");
+        assert!(limit.admits(here, "ana@example.com"));
+        assert!(limit.clone().admits(here, " Ana@example.com "));
+        assert!(!limit.admits(here, "ana@example.com"), "the key's are used up");
+        assert!(limit.admits(here, "luis@example.com"), "one refused does not count");
+        assert!(!limit.admits(here, "eva@example.com"), "the address's are used up");
+        assert!(limit.admits(address("203.0.113.10"), "ana@example.com"));
+        for k in 0..5 {
+            assert!(
+                limit.admits(None, &k.to_string()),
+                "without an address, a key counts alone"
+            );
+        }
+    }
+
+    #[test]
     fn an_attempt_that_could_not_be_checked_does_not_count() {
         let limit = limit();
         for _ in 0..5 {
@@ -267,6 +340,6 @@ mod tests {
         for k in 0..MAX_COUNTS + 10 {
             limit.begin(None, &k.to_string());
         }
-        assert_eq!(limit.lock().len(), MAX_COUNTS);
+        assert_eq!(limit.0.lock().len(), MAX_COUNTS);
     }
 }

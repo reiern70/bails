@@ -2519,7 +2519,7 @@ What the sections above do not name, in short; each name's API documentation has
 
 | Wicket | Bails |
 |---|---|
-| `SignInPanel`, `SignOutPage`, "remember me" | `SignInPanel`, `SignOut`, `SignedOutPage`, `SignInLimit`; `stay_signed_in` with `AppBuilder::sign_in_store` (#1127, #1593) |
+| `SignInPanel`, `SignOutPage`, "remember me" | `SignInPanel`, `SignOut`, `SignedOutPage`, `SignInLimit`, and `AttemptLimit` for other forms (#1874); `stay_signed_in` with `AppBuilder::sign_in_store` (#1127, #1593) |
 | `WicketSessionFilter` | `bails_axum`'s `SessionLayer`, `App::read_session` (#1392) |
 | `DiskDataStore`, `CryptingPageStore` | `BackedStore` over a `FileBacking` or an `EncryptedBacking`; for sessions, `MemorySessionStore::spill` and `spill_encrypted` (#568, #569, #1144) |
 | `WebSocketBehavior.onConnect`, `onClose`, `IWebSocketConnectionRegistry` | `ConnectionListener`, `Pusher::connections` (#1596) |
