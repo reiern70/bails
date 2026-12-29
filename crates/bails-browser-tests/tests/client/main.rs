@@ -67,6 +67,7 @@ mod editor_tables;
 mod editor_tools;
 mod editor_trusted;
 mod editor_writing;
+mod event_calendar;
 mod examples;
 mod expired;
 mod file_fields;

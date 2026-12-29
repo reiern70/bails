@@ -96,6 +96,8 @@ hyper-util = "0.1"
 percent-encoding = "2"
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 proc-macro2 = "1"
+# The QR codes of Bails Widgets (#1890): without dependencies.
+qrcodegen = "1.8"
 quote = "1"
 # Patterns for form fields (#9), behind the `regex` feature of `bails`.
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }

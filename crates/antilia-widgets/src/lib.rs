@@ -266,6 +266,7 @@ pub mod dialog;
 mod download_button;
 pub mod dropdown;
 mod editor_sends;
+pub mod event_calendar;
 mod field;
 pub mod floating_panel;
 #[cfg(feature = "font-awesome")]
@@ -283,6 +284,7 @@ pub mod page_loading_veil;
 pub mod palette;
 pub mod popover;
 mod progress_bar;
+pub mod qr_code;
 pub mod resizable;
 pub mod rich_text;
 pub mod scrollbar;
@@ -296,6 +298,7 @@ pub mod throttle;
 pub mod time_field;
 pub mod tree;
 pub mod tree_grid;
+pub mod tree_source;
 pub mod zoned_date_picker;
 
 use std::fmt;
@@ -332,6 +335,7 @@ pub use dialog::{ConfirmDiscard, Dialog, DialogClose, DialogSize, DialogState};
 pub use download_button::DownloadButton;
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups, TextGroups};
 pub use editor_sends::{EditorSends, EditorWait};
+pub use event_calendar::{CalendarEvent, CalendarView, EventCalendar, EventCalendarState};
 pub use field::{DrawnAsField, FieldExt};
 pub use floating_panel::{FloatingPanel, Placement};
 pub use icon::Icon;
@@ -344,6 +348,7 @@ pub use page_loading_veil::PageLoadingVeil;
 pub use palette::{DisabledChoices, NoneDisabled, Palette, PaletteMatch, PaletteMatcher, PaletteOptions};
 pub use popover::{Popover, PopoverDesign, PopoverOptions, PopoverPlacement, PopoverState, PopoverVariant};
 pub use progress_bar::{ProgressBar, ProgressOptions, progress_styles};
+pub use qr_code::{Correction, QrCode};
 pub use resizable::{Resizable, ResizableSize, ResizeAxis};
 pub use rich_text::{
     HtmlSanitizer, JsonSanitizer, MarkdownPolicy, MarkdownSanitizer, RICH_TEXT_TRUSTED_TYPES, RichTextCleaning,
@@ -359,6 +364,7 @@ pub use throttle::{SlowdownChanged, ThrottleButton, ThrottlePanel, ThrottleState
 pub use time_field::TimeField;
 pub use tree::{Tree, TreeState};
 pub use tree_grid::{TreeGrid, TreeGridState, TreeIcons, TreeProvider};
+pub use tree_source::{LoadedTree, TreeSource};
 pub use wizard::Wizard;
 pub use zoned_date_picker::{Instant, ZonedDatePicker};
 
@@ -579,6 +585,7 @@ pub fn assets() -> &'static [&'static Asset] {
                 &field::FIELD_CSS,
                 &floating_panel::FRAME_CSS,
                 &lazy_panel::LAZY_PANEL_CSS,
+                &event_calendar::EVENT_CALENDAR_CSS,
                 &look::BUTTONS_CSS,
                 &menu::NO_SCRIPT_CSS,
                 &theme_editor::THEME_EDITOR_CSS,

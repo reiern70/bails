@@ -7,6 +7,7 @@ use std::sync::Arc;
 use bails::data::filter::{Criterion, Filters};
 use bails::data::{DataProvider, FacetCount, Faceted, GroupedProvider, Grouping, Query, Sort};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Keyed, Mode, PageContext, Resource, ResourceContext, Result};
+use bails_sqlx::records::{Filtered, Table};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,21 @@ pub const LOG: &str = "CREATE TABLE import_log (line TEXT, level TEXT)";
 /// Its rows.
 pub const LINES: &str = "INSERT INTO import_log (line, level) VALUES ('b', 'warn'), ('a', 'info'), ('c', 'error'), \
                          ('a', 'info')";
+
+/// The log as a view that shows the id of each line, a whole number the database does not call a key (#1820).
+pub const KEYED_LOG: &str = "CREATE TABLE keyed_log (line_id INTEGER, line TEXT, level TEXT)";
+
+/// Its rows.
+pub const KEYED_LINES: &str = "INSERT INTO keyed_log (line_id, line, level) VALUES (30, 'b', 'warn'), \
+                               (10, 'a', 'info'), (40, 'c', 'error'), (20, 'a', 'info')";
+
+/// The table `name` with a log's lines, as the suite reads it.
+pub fn table(name: &'static str) -> Table {
+    Table::new(name)
+        .searched(["line"])
+        .sort("level", "level")
+        .filter("level", "level", Filtered::Values)
+}
 
 /// A row of the log, keyed by its place.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -266,4 +282,80 @@ pub async fn check(lines: Arc<dyn Lines>) {
         [row(4, "c", "error")],
         "a filter keeps its places"
     );
+}
+
+/// Checks `lines`, the rows of [`KEYED_LINES`] keyed by their id.
+pub async fn check_keyed(lines: Arc<dyn Lines>) {
+    let app = App::builder()
+        .mount_resource::<List>("/list")
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app).with_extension(lines);
+    let row = |id: i64, line: &str, level: &str| (id, line.to_owned(), level.to_owned());
+
+    let all = Read {
+        count: 10,
+        place: 30,
+        ..Read::default()
+    };
+    let all = read(&mut tester, all).await;
+    assert_eq!(
+        shown(&all["rows"]),
+        [
+            row(10, "a", "info"),
+            row(20, "a", "info"),
+            row(30, "b", "warn"),
+            row(40, "c", "error")
+        ],
+        "the rows in the order of their ids, which are their places"
+    );
+    assert_eq!(all["count"], 4);
+    assert_eq!(all["row"]["line"], "b", "a row is found by its id");
+
+    let past = Read {
+        first: 2,
+        count: 1,
+        place: 3,
+        ..Read::default()
+    };
+    let past = read(&mut tester, past).await;
+    assert_eq!(shown(&past["rows"]), [row(30, "b", "warn")], "a page past others");
+    assert_eq!(past["row"], Value::Null, "the third row has another id");
+
+    let sorted = Read {
+        sort: "level".to_owned(),
+        down: true,
+        first: 1,
+        count: 2,
+        ..Read::default()
+    };
+    let sorted = read(&mut tester, sorted).await;
+    assert_eq!(
+        shown(&sorted["rows"]),
+        [row(10, "a", "info"), row(20, "a", "info")],
+        "a page of the rows in a sort, its ties by their ids"
+    );
+
+    let searched = Read {
+        search: "A".to_owned(),
+        sort: "level".to_owned(),
+        first: 1,
+        count: 5,
+        ..Read::default()
+    };
+    let searched = read(&mut tester, searched).await;
+    assert_eq!(searched["count"], 2);
+    assert_eq!(
+        shown(&searched["rows"]),
+        [row(20, "a", "info")],
+        "a search, sorted, past its first row"
+    );
+
+    let filtered = Read {
+        level: Some("error".to_owned()),
+        count: 10,
+        ..Read::default()
+    };
+    let filtered = read(&mut tester, filtered).await;
+    assert_eq!(shown(&filtered["rows"]), [row(40, "c", "error")], "a filter");
 }
