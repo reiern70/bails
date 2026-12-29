@@ -8,6 +8,14 @@ Bails follows [Semantic Versioning](https://semver.org). Before 1.0, a minor ver
 interfaces, and its entry here says what changed and how to move to it; a patch version (0.1.0 to 0.1.1) fixes without
 breaking. The minimum supported Rust version is raised only in a minor version.
 
+## Not yet released
+
+### New, changed and corrected
+
+- **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
+  them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
+  form sent a choice nobody had made and `required` never refused it.
+
 ## 0.2.0 (2026-12-26)
 
 The changes that correct security problems come first, then the ones that break code, then everything else. "To do" says
