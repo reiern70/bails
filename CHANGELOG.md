@@ -8,6 +8,13 @@ Bails follows [Semantic Versioning](https://semver.org). Before 1.0, a minor ver
 interfaces, and its entry here says what changed and how to move to it; a patch version (0.1.0 to 0.1.1) fixes without
 breaking. The minimum supported Rust version is raised only in a minor version.
 
+## Not yet released
+
+### New, changed and corrected
+
+- **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
+  and got a 404, so the chart was black, its letters too large.
+
 ## 0.2.0 (2026-12-26)
 
 The changes that correct security problems come first, then the ones that break code, then everything else. "To do" says
