@@ -1989,6 +1989,9 @@ where
         }
         if let (Some(handler), Some(record)) = (&self.on_edit, opened) {
             handler(state, &record, cx);
+        } else {
+            // The dialog opened changes no rows, so they are counted once (#1822).
+            cx.page_context().rows_unchanged();
         }
         Ok(())
     }

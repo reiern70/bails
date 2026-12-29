@@ -11,8 +11,8 @@ use bails::{Error, PageContext, Result};
 use sqlx::{Encode, FromRow, Pool, Type};
 
 use super::{
-    RecordsDialect, RecordsSql, Table, Values, bigint, column_name, counted, counted_at_once, failed, filtered, found,
-    grouped, holds_text, listed, shares, statement, where_clause,
+    CountKey, RecordsDialect, RecordsSql, Table, Values, bigint, column_name, counted, counted_at_once, failed,
+    filtered, found, grouped, holds_text, listed, shares, statement, where_clause,
 };
 use crate::Dialect;
 
@@ -177,21 +177,25 @@ where
     type Filter = Filters;
 
     async fn count(&self, filter: &Filters, cx: &PageContext<'_>) -> Result<u64> {
-        let mut values = Values::new();
-        let conditions = filtered::<D>(&self.table, filter, &mut values, cx)?;
-        let sql = statement::<D>(&format!(
-            "SELECT COUNT(*) FROM {}{}",
-            self.table.name,
-            where_clause(&conditions)
-        ));
-        let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
-            .await
-            .map_err(failed)?;
-        let count = match row {
-            Some(row) => D::Database::first_number(&row).map_err(failed)?,
-            None => 0,
+        let count = async {
+            let mut values = Values::new();
+            let conditions = filtered::<D>(&self.table, filter, &mut values, cx)?;
+            let sql = statement::<D>(&format!(
+                "SELECT COUNT(*) FROM {}{}",
+                self.table.name,
+                where_clause(&conditions)
+            ));
+            let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
+                .await
+                .map_err(failed)?;
+            let count = match row {
+                Some(row) => D::Database::first_number(&row).map_err(failed)?,
+                None => 0,
+            };
+            Ok(u64::try_from(count).unwrap_or(0))
         };
-        Ok(u64::try_from(count).unwrap_or(0))
+        cx.counted(CountKey::<D::Database>::new(&self.table, None, filter), count)
+            .await
     }
 
     async fn rows(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Vec<R>> {

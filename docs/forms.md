@@ -155,7 +155,8 @@ unless the field is `required()`. A field takes `chrono`'s dates and times, `rus
 | Several fields together | `Form::validator`, with a function of the state; `Equal` for an address typed twice |
 
 A validator only checks. What must look at the database, such as whether a name is taken, may also be checked by the
-button's handler, which reports it with `cx.error("…")`.
+button's handler, which reports it with `cx.error("…")`, or, of one field, with
+`cx.message_for(&PASSWORD, Level::Error, "…")`, where `PASSWORD` is the `Handle` the field carries.
 
 ## The messages
 
