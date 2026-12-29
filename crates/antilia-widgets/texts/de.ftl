@@ -676,3 +676,5 @@ antilia-crud-groups-rows =
        *[other] { $count } Zeilen
     }
 antilia-crud-groups-empty = Keine Datensätze zum Gruppieren.
+antilia-question-confirm = Bestätigen
+antilia-question-cancel = Abbrechen

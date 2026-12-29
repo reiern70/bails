@@ -1438,6 +1438,8 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `updateAjaxAttributes` is a name the component gives its element, `.ajax_call_listener("confirm-delete")`, and the
   handlers a script registers under it, `Bails.ajaxCallListener('confirm-delete', { precondition: … })`: no
   JavaScript goes from the server. [The client's listeners](ajax-protocol.md#listeners) has the full table.
+  To ask before a click goes, `antilia-widgets` needs no script: `.confirm(Question::new(|_: &State| "Delete it?"))` on
+  a link or a button (#1858).
 
 ## Events between components: `send` and `onEvent`
 

@@ -142,6 +142,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `Eq`.
 - `EventContext::key` reads the key of a `keydown`, a `keyup` or a `keypress`, and whether Ctrl, Shift, Alt and Meta were
   held (#1857), for a field that takes a shortcut; it shows as `Ctrl+Shift+K`.
+- `antilia-widgets`: `.confirm(Question::new(|_: &State| "Delete it?"))` on a link, a button or a form's submit button asks in a
+  dialog before the click goes (#1858), with a title, a message and the texts of its buttons from the state or in the
+  page's language. The page keeps no state for it and the server hears of nothing until the user confirms. Without
+  JavaScript nothing asks.
 - `EventContext::focus_path` finds a row of a `ListView` by its path, as `board:rows:7` (#1856); its element needs a
   `tabindex` to take the focus.
 

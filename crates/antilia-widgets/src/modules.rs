@@ -199,6 +199,13 @@ pub(crate) static POPOVER_JS: Asset = Asset::new(
     include_bytes!("../modules/popover.js"),
 );
 
+/// `modules/question.js`: the clicks held until the user confirmed them in a dialog.
+pub(crate) static QUESTION_JS: Asset = Asset::new(
+    "widgets/modules/question.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/question.js"),
+);
+
 /// `modules/resizable.js`: the handles of the resizable elements, their drags and keys, and the sizes they send.
 pub(crate) static RESIZABLE_JS: Asset = Asset::new(
     "widgets/modules/resizable.js",
@@ -258,6 +265,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &PAGE_LOADING_VEIL_JS,
     &PALETTE_JS,
     &POPOVER_JS,
+    &QUESTION_JS,
     &RESIZABLE_JS,
     &RICH_TEXT_EDITOR_JS,
     &SCROLLBAR_JS,

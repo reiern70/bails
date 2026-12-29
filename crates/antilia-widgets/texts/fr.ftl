@@ -676,3 +676,5 @@ antilia-crud-groups-rows =
        *[other] { $count } lignes
     }
 antilia-crud-groups-empty = Aucun enregistrement à grouper.
+antilia-question-confirm = Confirmer
+antilia-question-cancel = Annuler
