@@ -46,6 +46,12 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - A page that takes events without a session, with `StatelessEvents`, keeps what Serde skips in the state its `init` made
   for the event's handler and for its components' resources (#1864): the token of a link in a `#[serde(skip)]` field was
   empty there. A form that refuses its input, and an event that takes a component away, run `init` once more.
+- In development, a page that shows no message left by `EventContext::message_on_next_page` logs a warning (#1865): it has
+  no `FeedbackPanel` that takes it, as one with `Notifications` alone, and the message waited on without a word.
+- An Ajax answer leaves out a row of a list that is gone once the page's data is loaded for it (#1866), as when another
+  user deletes it right after the handler named it with `insert_inside` or `add_path`. The whole answer failed.
+- The documentation of `DataPage::template` says what it is for, and how to give the markup of a template that extends
+  a layout, with examples (#1867); the error of `PageContext::text` for a text it does not find names it.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
 - **Bails Widgets**: a `ZonedDatePicker` keeps the moment there was when its form is saved with the same time, of the two
@@ -59,6 +65,16 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   implement `FileControl<S>`, whose `file_max_size` and `total_max_size` take the state, in place of `FileControl`.
 - `TextChoices::text_key` is public: the key of a choice's text, for a label or a message outside the field, of the
   choices `choice_texts!` declares (#1846).
+- **Bails Widgets**: a `Chart` draws a pie, `ChartKind::Pie`, with a legend of each part's value and share; `whole` says
+  that its values are whole numbers, so its axis has no halves, as that of a `Crud`'s counts now; and `show_values`
+  writes each value on its bar or point (#1885). To do: a `match` on `ChartKind` takes its new variant.
+- **Bails Widgets**: a `Tree` made `multiple` selects several nodes at once, with Ctrl and Shift or the keys, and
+  without JavaScript by its links; `TreeState::selection` has their keys (#1886).
+- **Bails Widgets**: a `Tree` or a `TreeGrid` of rows of a database takes a `LoadedTree` of a `TreeSource`, whose roots
+  and children are read `async`, for each request, those of closed branches never (#1887). A node of either kind is
+  named in the user's language: a source has the request's context, and a `TreeProvider` asks `current::request()`.
+- **Bails Widgets**: an `InfiniteList` made `upwards` shows the newest row last, as a chat or a log (#1888): it stays at
+  its end as rows come, or where the user scrolled to, and loads the earlier ones as its top comes into sight.
 - A text can be read in the language of somebody else than who sent the request, as an email in its reader's:
   `Texts::text_in(&language, key, &args)`, of `cx.texts()` in a handler, `current::request()`'s `texts()` in a service,
   and `app.texts()` in a task without a request (#1868).
@@ -80,6 +96,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
   policy; its events and versions are of its own URL. A provider at `/` is the application's home page when none is
   named. In `bails-test`, `assert_page` and `params` know the page there.
+- `bails::format` writes a moment in a time zone, `DateTime::in_zone(moment, &zone)`, and `Arg::in_zone` gives it to a
+  text; and a month with its year, `Month`: «December 2026», «diciembre de 2026» (#1872).
 
 ## 0.2.0 (2026-12-26)
 

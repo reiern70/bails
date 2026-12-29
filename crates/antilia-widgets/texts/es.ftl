@@ -217,6 +217,7 @@ antilia-infinite-list-end = Se muestran los { $count }
 antilia-infinite-list-most = Se muestran los primeros { $shown } de { $count }
 antilia-infinite-list-empty = Nada que mostrar
 antilia-infinite-list-more = Mostrar más
+antilia-infinite-list-earlier = Mostrar anteriores
 
 ## The breadcrumb (#117): its name, and the button showing the crumbs hidden.
 
@@ -646,6 +647,7 @@ antilia-rich-text-editor-proofread-failed = No se pudo revisar el texto.
 antilia-rich-text-editor-suggest-failed = No se pudo encontrar nada.
 antilia-rich-text-editor-permanent-failed = No se pudo guardar { $name } de forma permanente.
 antilia-chart-empty = No hay registros que dibujar.
+antilia-chart-others = Otros
 antilia-crud-view-table = Tabla
 antilia-crud-view-chart = Gráfico
 antilia-crud-chart-by = Agrupar por

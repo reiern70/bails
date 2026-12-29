@@ -2100,8 +2100,11 @@ options are checked when the texts are read, where `MessageFormat`'s fail as the
             day: Label::new(|order: &Order| bails::format::Date::from(order.day).style(DateStyle::Long)),
 ```
 
-From [`crates/bails/tests/formats.rs`](../crates/bails/tests/formats.rs). `Number`, `Date` and `DateTime` go into an
-attribute too, and `format(cx.locale())` writes one in a handler. The data is the Unicode CLDR's, compiled in by ICU4X
+From [`crates/bails/tests/formats.rs`](../crates/bails/tests/formats.rs). `Month` is a month with its year, «diciembre de
+2026», the title of a calendar (#1872). A moment, a `DateTime<Utc>`, has a date and a time in a time zone only:
+`bails::format::DateTime::in_zone(order.placed, &zone)` in a label, and `Arg::in_zone` in a text, as a `DateConverter`
+with its `getTimeZone()`; the zone is any `chrono::TimeZone`, as a `chrono_tz::Tz`. `Number`, `Date`, `Month` and
+`DateTime` go into an attribute too, and `format(cx.locale())` writes one in a handler. The data is the Unicode CLDR's, compiled in by ICU4X
 behind the default feature `formats`, as Java has it from the JDK: where Java's `Locale` knows `getFirstDayOfWeek()`
 through `Calendar`, `Language::first_day_of_week()` and `Language::uses_12_hours()` tell it.
 
@@ -2541,7 +2544,7 @@ What the sections above do not name, in short; each name's API documentation has
 | Wicket | Bails |
 |---|---|
 | `DebugBar`, `InspectorBug` | `AppBuilder::debug_bar`, its component inspector, and `debug_figure` for a figure of the application's (#1149, #1394) |
-| The log of feedback messages left unrendered | A warning in development (#1160) |
+| The log of feedback messages left unrendered | A warning in development (#1160), and one of a message for the next page that the page shown leaves waiting (#1865) |
 | `WicketTester.startComponentInPage` | `Tester::start_component`, in `bails-test` (#1140) |
 
 Wicket Extensions' rating panel, captcha and thumbnail resource have no counterpart.
