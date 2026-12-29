@@ -1919,7 +1919,18 @@ impl From<chrono::NaiveDateTime> for Arg {
     }
 }
 
-/// A moment in UTC, `2026-12-31T14:30:00Z`, as RFC 3339 writes it, in every locale: an argument knows no time zone. A
+#[cfg(feature = "chrono")]
+impl Arg {
+    /// The date and the time of `moment` in `zone`, any `chrono::TimeZone` (#1872): the text writes them in its locale, or
+    /// as `DATETIME` says, as those of a `chrono::NaiveDateTime`. See
+    /// [`format::DateTime::in_zone`](crate::format::DateTime::in_zone).
+    pub fn in_zone<M: chrono::TimeZone, Z: chrono::TimeZone>(moment: chrono::DateTime<M>, zone: &Z) -> Self {
+        crate::format::local(moment, zone).into()
+    }
+}
+
+/// A moment in UTC, `2026-12-31T14:30:00Z`, as RFC 3339 writes it, in every locale: this argument knows no time zone,
+/// and [`Arg::in_zone`] is given one. A
 /// field that has one writes the moments of its validators' errors on its own clock, with
 /// [`ValidationError::with_moments`](crate::form::ValidationError::with_moments).
 #[cfg(feature = "chrono")]
@@ -3403,6 +3414,21 @@ title = La dirección de { -brand }
         let mut far = args(DateTime::<Utc>::MAX_UTC);
         far.write_moments(&|_| unreachable!());
         assert_eq!(far, args(DateTime::<Utc>::MAX_UTC));
+    }
+
+    #[cfg(all(feature = "chrono", feature = "formats"))]
+    #[test]
+    fn a_moment_in_a_zone_is_written_in_the_locale() {
+        use chrono::{FixedOffset, TimeZone, Utc};
+        let texts = Texts::builder()
+            .add("es", "at = { $at }\nday = { DATETIME($at, dateStyle: \"long\") }")
+            .build()
+            .unwrap();
+        let moment = Utc.with_ymd_and_hms(2027, 1, 1, 2, 30, 0).unwrap();
+        let args = Args::new().with("at", Arg::in_zone(moment, &FixedOffset::west_opt(5 * 3600).unwrap()));
+        let read = |key: &str| texts.text_in(&lang("es-ES"), key, &args).unwrap();
+        assert_eq!(read("at"), "31/12/2026, 21:30");
+        assert_eq!(read("day"), "31 de diciembre de 2026");
     }
 
     #[test]
