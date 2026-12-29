@@ -12,6 +12,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 
 ### New, changed and corrected
 
+- **Bails Widgets**: a required `Dropdown` whose state's value is none of its choices, as `None` without `None` among
+  them, writes an empty option and shows its placeholder (#1841). The browser chose the first option by itself, so the
+  form sent a choice nobody had made and `required` never refused it.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
 
