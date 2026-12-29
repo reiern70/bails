@@ -21,7 +21,7 @@ use std::time::Duration;
 use bails::data::Constraint;
 use bails::data::group::Period;
 use bails_sqlx::records::{
-    AuditEntry, CompositeKey, Filtered, Join, NotAKey, PLACE, SqlCrud, SqlList, Table, TableRecord, Values,
+    AuditEntry, CompositeKey, Condition, Filtered, Join, NotAKey, PLACE, SqlCrud, SqlList, Table, TableRecord, Values,
     audit_log_table,
 };
 use bails_sqlx::sqlx::sqlite::{
@@ -357,6 +357,77 @@ async fn the_records_of_sqlite_are_kept_to_every_scope() {
     assert_eq!(suite::run(&mut ana, kept).await, json!("Updated"));
     let mut bob = suite::tester(&scoped, Some(2));
     assert_eq!(suite::run(&mut bob, suite::keyed("find", key, 0)).await, json!(null));
+}
+
+/// The notes of the teams a user is in, all of them for the user 9, and an error for the user 8, whose condition
+/// has a parameter without a value (#1827).
+#[tokio::test]
+async fn the_records_of_sqlite_are_kept_to_a_condition_or_to_none() {
+    let pool = memory(
+        "CREATE TABLE note (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, text TEXT NOT NULL, rank BIGINT NOT NULL)",
+    )
+    .await;
+    for statement in [
+        "CREATE TABLE member (user BIGINT NOT NULL, rank BIGINT NOT NULL)",
+        "INSERT INTO member (user, rank) VALUES (1, 3), (1, 4), (2, 4), (2, 5)",
+        "INSERT INTO note (version, text, rank) VALUES (1, 'pear', 3), (1, 'plum', 4), (1, 'fig', 5)",
+    ] {
+        sqlx::raw_sql(statement).execute(&pool).await.expect(statement);
+    }
+    let table = Table::new("note").columns(["text", "rank"]).searched(["text"]);
+    let notes = SqlCrud::<Sqlite, Note>::new(pool.clone(), table).scope_where(|cx| {
+        Ok(match owner(cx)? {
+            9 => None,
+            8 => Some(Condition::new("rank = ?")),
+            user => Some(
+                Condition::new("rank < ? AND rank IN (SELECT member.rank FROM member WHERE user = ?)")
+                    .bind(5_i64)
+                    .bind(user),
+            ),
+        })
+    });
+    let notes: Arc<dyn Ops> = Arc::new(notes);
+    let [mut ana, mut bob, mut admin] = [1, 2, 9].map(|user| suite::tester(&notes, Some(user)));
+    let rows = || suite::op("rows");
+    assert_eq!(suite::run(&mut ana, rows()).await, json!([1, 2]));
+    assert_eq!(suite::run(&mut bob, rows()).await, json!([2]));
+    assert_eq!(suite::run(&mut admin, rows()).await, json!([1, 2, 3]));
+    let search = suite::Op {
+        text: "p".to_owned(),
+        ..suite::op("count")
+    };
+    assert_eq!(
+        suite::run(&mut bob, search).await,
+        json!(1),
+        "the values in their order"
+    );
+
+    let update = |rank| suite::Op {
+        text: "peach".to_owned(),
+        rank,
+        ..suite::keyed("update", 1, 1)
+    };
+    assert_eq!(suite::run(&mut bob, update(4)).await, json!("Stale"));
+    assert_eq!(suite::run(&mut bob, suite::keyed("delete", 1, 1)).await, json!("Gone"));
+    for op in [update(5), suite::insert("lime", 6)] {
+        let refused = ana.fetch::<suite::Run>(op).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{}", refused.text());
+    }
+    assert_eq!(suite::run(&mut admin, suite::op("count")).await, json!(3));
+    assert_eq!(suite::run(&mut ana, update(4)).await, json!("Updated"));
+    assert_eq!(suite::run(&mut admin, suite::insert("lime", 6)).await, json!(4));
+    assert_eq!(
+        suite::run(&mut admin, suite::keyed("delete", 4, 1)).await,
+        json!("Done")
+    );
+
+    for (user, status) in [
+        (Some(8), StatusCode::INTERNAL_SERVER_ERROR),
+        (None, StatusCode::FORBIDDEN),
+    ] {
+        let fetched = suite::tester(&notes, user).fetch::<suite::Run>(rows()).await;
+        assert_eq!(fetched.status(), status, "{}", fetched.text());
+    }
 }
 
 /// A file deleted when the test ends, with SQLite's journal.

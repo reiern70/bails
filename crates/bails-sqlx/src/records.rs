@@ -1800,11 +1800,99 @@ struct Audit {
 /// Who makes the changes of a request.
 type AuditUser = dyn Fn(&PageContext<'_>) -> Result<Option<String>> + Send + Sync;
 
-/// A scope of [`SqlCrud`]: a column, its value for a request, and whether the records write it.
-struct Scope<DB: Database> {
-    column: &'static str,
-    value: Box<ScopeValue<DB>>,
-    written: bool,
+/// A scope of [`SqlCrud`].
+enum Scope<DB: Database> {
+    /// A column, its value for a request, and whether the records write it.
+    Column {
+        column: &'static str,
+        value: Box<ScopeValue<DB>>,
+        written: bool,
+    },
+    /// The condition of a request, if it has one.
+    Condition(Box<ScopeCondition<DB>>),
+}
+
+impl<DB: Database> Scope<DB> {
+    /// The column whose value it is.
+    fn column(&self) -> Option<&'static str> {
+        match self {
+            Self::Column { column, .. } => Some(column),
+            Self::Condition(_) => None,
+        }
+    }
+
+    /// Whether a write may leave the record out of it: not where every insert writes its value and no update does.
+    fn may_be_left(&self) -> bool {
+        match self {
+            Self::Column { written, .. } => *written,
+            Self::Condition(_) => true,
+        }
+    }
+}
+
+/// Gives the condition of a request, if it has one.
+type ScopeCondition<DB> = dyn Fn(&PageContext<'_>) -> Result<Option<Condition<DB>>> + Send + Sync;
+
+/// Binds a value of a [`Condition`].
+type BoundValue<DB> = Box<dyn for<'q> FnOnce(&mut Values<'q, DB>) + Send>;
+
+/// A condition of SQL on the rows of a table, with the values of its parameters, for [`SqlCrud::scope_where`]. The SQL
+/// is the application's own, never of a request; each value is bound to a `?`, whatever the database.
+pub struct Condition<DB: Database> {
+    sql: &'static str,
+    values: Vec<BoundValue<DB>>,
+}
+
+impl<DB: Database> Condition<DB> {
+    /// The condition `sql`, with a `?` for each value [`bind`](Self::bind) gives next, and no other `?`, even in a text.
+    pub fn new(sql: &'static str) -> Self {
+        Self {
+            sql,
+            values: Vec::new(),
+        }
+    }
+
+    /// The same condition, with `value` bound to its next `?`.
+    pub fn bind<V>(mut self, value: V) -> Self
+    where
+        V: for<'q> Encode<'q, DB> + Type<DB> + Send + 'static,
+    {
+        self.values.push(Box::new(move |values| {
+            values.add(value);
+        }));
+        self
+    }
+
+    /// The condition as SQL, its values bound into `values`.
+    ///
+    /// # Errors
+    ///
+    /// When it has not as many `?` as values, which would give a value to the parameter of another condition.
+    fn add_to(self, values: &mut Values<'_, DB>) -> Result<String> {
+        let parameters = self.sql.matches('?').count();
+        if parameters != self.values.len() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the condition `{}` has {parameters} parameters and {} values",
+                    self.sql,
+                    self.values.len()
+                ),
+            ));
+        }
+        for value in self.values {
+            value(values);
+        }
+        Ok(format!("({})", self.sql))
+    }
+}
+
+impl<DB: Database> fmt::Debug for Condition<DB> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Condition")
+            .field("sql", &self.sql)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A [`CrudProvider`] in one table of a SQL database, on SQLite, PostgreSQL or MySQL: see the [module](self).
@@ -1836,7 +1924,11 @@ impl<D: Dialect, R, N> fmt::Debug for SqlCrud<D, R, N> {
             .field("table", &self.table)
             .field(
                 "scopes",
-                &self.scopes.iter().map(|scope| scope.column).collect::<Vec<_>>(),
+                &self
+                    .scopes
+                    .iter()
+                    .filter_map(|scope| scope.column())
+                    .collect::<Vec<_>>(),
             )
             .field("audit", &self.audit.as_ref().map(|audit| audit.log))
             .finish_non_exhaustive()
@@ -1917,7 +2009,7 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
     /// When `column` is not letters, digits and underscores, starting with a letter or an underscore, or is the key,
     /// the version, the mark of the deleted rows, a label or the column of another scope: a mistake of the code.
     pub fn scope<V>(
-        mut self,
+        self,
         column: &'static str,
         value: impl Fn(&PageContext<'_>) -> Result<V> + Send + Sync + 'static,
     ) -> Self
@@ -1931,18 +2023,54 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
                 && Some(column) != table.version
                 && Some(column) != table.marked
                 && table.joins.iter().all(|join| join.read_as != column)
-                && self.scopes.iter().all(|scope| scope.column != column),
+                && self.scopes.iter().all(|scope| scope.column() != Some(column)),
             "the scope's column `{column}` is the key, the version, the deleted rows' mark, a label or another scope's"
         );
-        let mut scopes = self.scopes.to_vec();
-        scopes.push(Arc::new(Scope {
+        let written = table.columns.contains(&column);
+        self.add_scope(Scope::Column {
             column,
             value: Box::new(move |cx, values| {
                 values.add(value(cx)?);
                 Ok(())
             }),
-            written: table.columns.contains(&column),
-        }));
+            written,
+        })
+    }
+
+    /// The same records, kept to those that meet the condition `condition` gives for the request, or to all of them
+    /// where it gives `None` (#1827), as the groups a user moderates, and every group for an administrator:
+    ///
+    /// ```
+    /// # #[cfg(feature = "sqlite")]
+    /// # mod example {
+    /// # #[derive(Clone)] struct User { id: i64, is_admin: bool }
+    /// use bails_sqlx::records::{Condition, SqlCrud};
+    ///
+    /// # fn kept<Group>(groups: SqlCrud<bails_sqlx::Sqlite, Group>) -> SqlCrud<bails_sqlx::Sqlite, Group> {
+    /// groups.scope_where(|cx| {
+    ///     let user = cx
+    ///         .extension::<User>()
+    ///         .ok_or_else(|| bails::Error::forbidden("nobody is logged in"))?;
+    ///     Ok((!user.is_admin).then(|| {
+    ///         Condition::new("id IN (SELECT group_id FROM group_user WHERE user_id = ? AND is_moderator)").bind(user.id)
+    ///     }))
+    /// })
+    /// # }
+    /// # }
+    /// ```
+    ///
+    /// The condition is in every statement, beside those of the other scopes. An insert or an update that leaves the
+    /// record out of it is `Forbidden`, and writes nothing. An error of `condition` is the method's.
+    pub fn scope_where(
+        self,
+        condition: impl Fn(&PageContext<'_>) -> Result<Option<Condition<D::Database>>> + Send + Sync + 'static,
+    ) -> Self {
+        self.add_scope(Scope::Condition(Box::new(condition)))
+    }
+
+    fn add_scope(mut self, scope: Scope<D::Database>) -> Self {
+        let mut scopes = self.scopes.to_vec();
+        scopes.push(Arc::new(scope));
         self.scopes = scopes.into();
         self
     }
@@ -1970,8 +2098,17 @@ where
         }
         conditions.extend(self.table.marked.map(|marked| format!("{marked} = FALSE")));
         for scope in self.scopes.iter() {
-            conditions.push(format!("{} = ?", scope.column));
-            (scope.value)(cx, values)?;
+            match &**scope {
+                Scope::Column { column, value, .. } => {
+                    conditions.push(format!("{column} = ?"));
+                    value(cx, values)?;
+                }
+                Scope::Condition(condition) => {
+                    if let Some(condition) = condition(cx)? {
+                        conditions.push(condition.add_to(values)?);
+                    }
+                }
+            }
         }
         Ok(conditions)
     }
@@ -3334,10 +3471,17 @@ where
             columns.push(marked);
             written.push("FALSE");
         }
-        for scope in self.scopes.iter().filter(|scope| !scope.written) {
-            columns.push(scope.column);
-            written.push("?");
-            (scope.value)(cx, &mut values)?;
+        for scope in self.scopes.iter() {
+            if let Scope::Column {
+                column,
+                value,
+                written: false,
+            } = &**scope
+            {
+                columns.push(column);
+                written.push("?");
+                value(cx, &mut values)?;
+            }
         }
         let sql = format!(
             "INSERT INTO {} ({}) VALUES ({})",
@@ -3463,10 +3607,10 @@ where
         Ok(Saved::Updated)
     }
 
-    /// A `Forbidden` error when the record whose key is `key`, just written on `connection`, holds another value
-    /// than its scope's in a column the records write; nothing when no scope is such a column.
+    /// A `Forbidden` error when the record whose key is `key`, just written on `connection`, is out of a scope, by a
+    /// column the records write or by a condition; nothing when no scope is such.
     async fn check_written(&self, connection: &mut Connection<D>, key: &R::Id, cx: &PageContext<'_>) -> Result<()> {
-        if !self.scopes.iter().any(|scope| scope.written) {
+        if !self.scopes.iter().any(|scope| scope.may_be_left()) {
             return Ok(());
         }
         let mut values = Values::new();
@@ -3488,7 +3632,7 @@ where
         } else {
             Err(Error::new(
                 ErrorKind::Forbidden,
-                "the record writes a value out of its scope",
+                "the record is written out of its scope",
             ))
         }
     }
