@@ -94,6 +94,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `cx.add_self()`, which failed at the first push without it.
 - `on_topic_async` takes a handler that waits, as one that asks the database (#1878). In development, a handler of the
   event `push` on a component that subscribes to topics logs a warning, as it never runs.
+- A `PageConnection` tells who it is, where and since when (#1880): `session_data::<S>()`, what the session kept as the page
+  connected; `params::<P>()`, the page's parameters, so which room `/room/{id}` is; `client_address()`; and `since()`.
 
 ## 0.2.0 (2026-12-26)
 

@@ -1718,7 +1718,7 @@ impl RequestSession {
     }
 
     /// The data as the store would keep it now: what the request read is encoded again, for it may have changed.
-    fn kept_data(&self) -> Result<KeptData> {
+    pub(crate) fn kept_data(&self) -> Result<KeptData> {
         let mut kept = self
             .stored
             .as_ref()

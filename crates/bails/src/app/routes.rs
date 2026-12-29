@@ -1059,16 +1059,7 @@ impl Route {
     /// as those of the page's URL are, the first pair of each of the path's parameters as the path's and the rest as
     /// the query's.
     pub(crate) fn encoded_params<T: DeserializeOwned>(&self, encoded: &str) -> Result<T> {
-        let mut path: Vec<(String, String)> = Vec::new();
-        let mut query = Vec::new();
-        for (name, value) in form_urlencoded::parse(encoded.as_bytes()).into_owned() {
-            if self.param_names().any(|param| param == name) && !path.iter().any(|(taken, _)| *taken == name) {
-                path.push((name, value));
-            } else {
-                query.push((name, value));
-            }
-        }
-        self.params(path, &query)
+        read_encoded(&self.pattern, &self.segments, encoded)
     }
 
     /// The page's or resource's typed parameters, from the `{…}` segments and the query; the query's own values of the
@@ -1079,19 +1070,50 @@ impl Route {
         path: Vec<(String, String)>,
         query: &[(String, String)],
     ) -> Result<T> {
-        let segments: Vec<&str> = self.param_names().collect();
-        let query: Vec<(&str, &str)> = query
-            .iter()
-            .map(|(name, value)| (name.as_str(), value.as_str()))
-            .filter(|(name, _)| !is_reserved(name) && !segments.contains(name))
-            .collect();
-        url_params::read(&path, &query, &segments).map_err(|error| {
-            Error::new(
-                ErrorKind::BadRequest,
-                format!("the URL's parameters do not fit `{}`: {error}", self.pattern),
-            )
-        })
+        read_params(&self.pattern, &self.segments, path, query)
     }
+}
+
+/// What [`Route::params`] reads, for the route of `pattern` and its `segments`.
+fn read_params<T: DeserializeOwned>(
+    pattern: &str,
+    segments: &[Segment],
+    path: Vec<(String, String)>,
+    query: &[(String, String)],
+) -> Result<T> {
+    let segments: Vec<&str> = segments.iter().filter_map(Segment::param).collect();
+    let query: Vec<(&str, &str)> = query
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .filter(|(name, _)| !is_reserved(name) && !segments.contains(name))
+        .collect();
+    url_params::read(&path, &query, &segments).map_err(|error| {
+        Error::new(
+            ErrorKind::BadRequest,
+            format!("the URL's parameters do not fit `{pattern}`: {error}"),
+        )
+    })
+}
+
+/// What [`Route::encoded_params`] reads, for the route of `pattern` and its `segments`.
+fn read_encoded<T: DeserializeOwned>(pattern: &str, segments: &[Segment], encoded: &str) -> Result<T> {
+    let mut path: Vec<(String, String)> = Vec::new();
+    let mut query = Vec::new();
+    for (name, value) in form_urlencoded::parse(encoded.as_bytes()).into_owned() {
+        let mut params = segments.iter().filter_map(Segment::param);
+        if params.any(|param| param == name) && !path.iter().any(|(taken, _)| *taken == name) {
+            path.push((name, value));
+        } else {
+            query.push((name, value));
+        }
+    }
+    read_params(pattern, segments, path, &query)
+}
+
+/// The same as [`Route::encoded_params`] of the route mounted at `pattern`, where the route is not at hand (#1880).
+pub(crate) fn encoded_params_at<T: DeserializeOwned>(pattern: &str, encoded: &str) -> Result<T> {
+    let segments = parse_pattern(pattern).map_err(|error| Error::new(ErrorKind::Internal, error))?;
+    read_encoded(pattern, &segments, encoded)
 }
 
 impl fmt::Debug for Route {

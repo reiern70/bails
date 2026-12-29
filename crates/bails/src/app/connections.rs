@@ -84,6 +84,13 @@ impl Connections {
         !self.listeners.is_empty()
     }
 
+    /// Gives `about`, a new connection of a page heard already, the time the page first connected at.
+    pub(crate) fn keep_since(&self, about: &mut PageConnection) {
+        if let Some(connected) = self.lock().pages.get(about.page_key()) {
+            about.keep_since(&connected.about);
+        }
+    }
+
     /// The hub took the connection `id`, of the page `about`.
     pub(crate) fn opened(&self, id: u64, about: &PageConnection) {
         if !self.heard() {
