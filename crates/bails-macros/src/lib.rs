@@ -245,8 +245,12 @@ pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
 /// The path is relative to the folder of the file the macro is in, as `include_bytes!`'s, which compiles the file into
 /// the binary; its segments are written with `/`, without `.` or `..`. The asset is named below the path of the module
 /// the macro is in, its crate's name first, `shop/cart/cart.css`, and its content type is that of its extension: `css`,
-/// `js`, `mjs`, `json`, `map`, `svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `ico`, `woff`, `woff2`, `ttf`,
-/// `otf`, `wasm` and `txt`; for another, the second argument gives it.
+/// `js`, `mjs`, `json`, `map`, `svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `apng`, `ico`, `cur`, `woff`,
+/// `woff2`, `ttf`, `otf`, `ttc`, `eot`, `wasm` and `txt`; for another, the second argument gives it.
+///
+/// The files a style sheet names with relative URLs, `url(icon.svg)` or `@import "base.css"`, are compiled in with it
+/// and served, each at the URL with its hash, which the sheet is written with (#1813); one that is not there does not
+/// compile. See `bails::asset`'s "The files of a style sheet".
 ///
 /// With debug assertions, the asset knows its file, which an application in development reads again when it changes;
 /// a release build records no path.

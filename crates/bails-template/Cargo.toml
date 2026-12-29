@@ -10,5 +10,8 @@ readme = "README.md"
 keywords = ["bails", "templates", "html"]
 categories = ["web-programming", "template-engine"]
 
+[dependencies]
+sha2.workspace = true
+
 [lints]
 workspace = true

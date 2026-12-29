@@ -3,8 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
-use bails_template::assets;
-use proc_macro2::TokenStream;
+use bails_template::{assets, css};
+use proc_macro2::{Literal, TokenStream};
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::{LitStr, Token};
@@ -129,15 +129,59 @@ fn one(
     content_type: &str,
     crate_dir: &str,
 ) -> Result<TokenStream, String> {
+    let is_sheet = content_type.to_ascii_lowercase().starts_with("text/css");
+    let mut files = Vec::new();
+    let mut bytes_of = |file: &Path| -> Result<TokenStream, String> {
+        let path = file.to_string_lossy();
+        let sheet = match is_sheet {
+            true => Sheet::read(relative, file, crate_dir, &mut Vec::new())?,
+            false => None,
+        };
+        let Some(sheet) = sheet else {
+            return Ok(quote!(::core::include_bytes!(#path)));
+        };
+        for named in sheet.files {
+            if !files.iter().any(|known: &Named| known.written == named.written) {
+                files.push(named);
+            }
+        }
+        let bytes = Literal::byte_string(sheet.text.as_bytes());
+        // Cargo compiles the crate again when the sheet changes.
+        Ok(quote!({
+            const _: &[u8] = ::core::include_bytes!(#path);
+            #bytes
+        }))
+    };
+    let canonical = file.canonicalize().unwrap_or_else(|_| file.to_owned());
+    let bytes = bytes_of(&canonical)?;
     let minified = match minified_sibling(file, crate_dir)? {
         Some(minified) => {
-            let minified = minified.to_string_lossy().into_owned();
-            quote!(.minified(::core::include_bytes!(#minified)))
+            let minified = bytes_of(&minified)?;
+            quote!(.minified(#minified))
         }
         None => quote!(),
     };
-    let file = file.canonicalize().unwrap_or_else(|_| file.to_owned());
-    let path = file.to_string_lossy().into_owned();
+    let path = canonical.to_string_lossy().into_owned();
+    let mut statics = Vec::new();
+    let mut entries = Vec::new();
+    for (k, named) in files.iter().enumerate() {
+        let ident = quote::format_ident!("__BAILS_FILE_{k}");
+        let expression = one(
+            constructor,
+            module,
+            &named.relative,
+            &named.file,
+            named.content_type,
+            crate_dir,
+        )?;
+        statics.push(quote!(static #ident: ::bails::asset::Asset = #expression;));
+        let written = &named.written;
+        entries.push(quote!((#written, &#ident)));
+    }
+    let with_files = match entries.is_empty() {
+        true => quote!(),
+        false => quote!(.__with_files(&[#(#entries),*])),
+    };
     Ok(quote! {
         {
             // The file is recorded only with debug assertions, so a release binary holds no path of the machine it was
@@ -150,9 +194,105 @@ fn one(
             #[cfg(not(debug_assertions))]
             const __BAILS_SOURCE: ::core::option::Option<&'static ::bails::asset::__private::File> =
                 ::core::option::Option::None;
-            #constructor(#module, #relative, #content_type, ::core::include_bytes!(#path), __BAILS_SOURCE)#minified
+            #(#statics)*
+            #constructor(#module, #relative, #content_type, #bytes, __BAILS_SOURCE)#with_files #minified
         }
     })
+}
+
+/// A file a style sheet names with a relative URL (#1813).
+struct Named {
+    /// The path, as the sheet writes it.
+    written: String,
+    /// The path relative to the folder of the code or the template, which may start with `../`.
+    relative: String,
+    /// The file.
+    file: PathBuf,
+    content_type: &'static str,
+}
+
+/// A style sheet that names files with relative URLs, as it is served (#1813).
+struct Sheet {
+    /// Its text, with the hash of each file in its URL.
+    text: String,
+    /// The files, each once.
+    files: Vec<Named>,
+}
+
+impl Sheet {
+    /// The sheet of `file`, at `relative` from the folder of the code or the template; `None` when it names no file.
+    /// `above` are the sheets that import it.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be read, or names a file that is not there, is outside the crate's directory `crate_dir` or
+    /// cannot be an asset.
+    fn read(relative: &str, file: &Path, crate_dir: &str, above: &mut Vec<PathBuf>) -> Result<Option<Self>, String> {
+        let problem = |problem: String| format!("the style sheet `{relative}` {problem}");
+        let bytes = std::fs::read(file).map_err(|error| problem(format!("cannot be read: {error}")))?;
+        let text = String::from_utf8(bytes).map_err(|_| problem("is not UTF-8".into()))?;
+        above.push(file.to_owned());
+        let mut files: Vec<Named> = Vec::new();
+        let written = css::rewrite(&text, &mut |path| {
+            let named = Named::find(path, relative, file, crate_dir)?;
+            let hash = named.hash(crate_dir, above)?;
+            if !files.iter().any(|known| known.written == named.written) {
+                files.push(named);
+            }
+            Ok(Some(assets::with_hash(path, &hash)))
+        })
+        .map_err(problem)?;
+        above.pop();
+        Ok((!files.is_empty()).then_some(Self { text: written, files }))
+    }
+}
+
+impl Named {
+    /// The file at the path `path` of the sheet `sheet`, whose file is `sheet_file`.
+    fn find(path: &str, sheet: &str, sheet_file: &Path, crate_dir: &str) -> Result<Self, String> {
+        let relative = css::beside(sheet, path);
+        let below = relative.trim_start_matches("../");
+        if assets::path_problem(below).is_some() {
+            return Err(format!(
+                "names `{path}`, which is not the path of a file as an asset has it: write its segments of ASCII \
+                 letters, digits, `.`, `-` and `_`"
+            ));
+        }
+        let looked = sheet_file.with_file_name("").join(path);
+        let file = looked
+            .canonicalize()
+            .ok()
+            .filter(|file| file.is_file())
+            .ok_or_else(|| format!("names `{path}`: cannot find the file; looked for {}", looked.display()))?;
+        if !crate_dir.is_empty() && !file.starts_with(crate_dir) {
+            return Err(format!("names `{path}`, a file outside the crate's directory"));
+        }
+        let content_type = Path::new(below)
+            .extension()
+            .and_then(|extension| assets::content_type(extension.to_str()?))
+            .ok_or_else(|| format!("names `{path}`, a file whose extension has no content type that Bails knows"))?;
+        Ok(Self {
+            written: path.to_owned(),
+            relative,
+            file,
+            content_type,
+        })
+    }
+
+    /// The hash in the file's URL: of what is served, so of an imported sheet with its own files' hashes.
+    fn hash(&self, crate_dir: &str, above: &mut Vec<PathBuf>) -> Result<String, String> {
+        if self.content_type.starts_with("text/css") {
+            if above.contains(&self.file) {
+                return Err(format!("imports `{}`, which imports it back", self.written));
+            }
+            if let Some(sheet) = Sheet::read(&self.relative, &self.file, crate_dir, above)? {
+                return Ok(assets::hash(sheet.text.as_bytes()));
+            }
+        }
+        let bytes = std::fs::read(&self.file)
+            .map_err(|error| format!("names `{}`, which cannot be read: {error}", self.written))?;
+        Ok(assets::hash(&bytes))
+    }
 }
 
 /// The minified form of the asset whose file is `file`, as written next to the code or the template (#323): the
@@ -276,6 +416,49 @@ mod tests {
         std::os::unix::fs::symlink(root.join("missing.js"), code.join("cart.min.js")).unwrap();
         let problem = minified_sibling(&code.join("cart.js"), &crate_dir(&root)).unwrap_err();
         assert!(problem.contains("cannot read the minified form"), "{problem}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_style_sheet_has_the_hashes_of_the_files_it_names() {
+        let (root, code) = folders("sheet");
+        let read = |relative: &str| Sheet::read(relative, &code.join(relative), &crate_dir(&root), &mut Vec::new());
+        std::fs::create_dir(code.join("css")).unwrap();
+        std::fs::write(code.join("a.svg"), "<svg/>").unwrap();
+        std::fs::write(code.join("css/none.css"), "a { b: url(/a.svg) }").unwrap();
+        assert!(read("css/none.css").unwrap().is_none());
+
+        std::fs::write(code.join("css/a.css"), "a { b: url(../a.svg), url(../a.svg#c) }").unwrap();
+        std::fs::write(code.join("css/b.css"), "@import 'a.css';").unwrap();
+        let hash = assets::hash(b"<svg/>");
+        let a = read("css/a.css").unwrap().unwrap();
+        assert_eq!(
+            a.text,
+            format!("a {{ b: url(../a-{hash}.svg), url(../a-{hash}.svg#c) }}")
+        );
+        assert_eq!(a.files.len(), 1);
+        assert_eq!(
+            (a.files[0].relative.as_str(), a.files[0].content_type),
+            ("a.svg", "image/svg+xml")
+        );
+        let b = read("css/b.css").unwrap().unwrap();
+        assert_eq!(b.text, format!("@import 'a-{}.css';", assets::hash(a.text.as_bytes())));
+
+        std::fs::write(root.join("far.svg"), "").unwrap();
+        std::fs::write(code.join("b.what"), "").unwrap();
+        for (text, problem) in [
+            ("@import 'c.css';", "imports `c.css`, which imports it back"),
+            ("a { b: url(d.svg) }", "names `d.svg`: cannot find the file"),
+            ("a { b: url(../../../far.svg) }", "outside the crate's directory"),
+            ("a { b: url(../b.what) }", "no content type"),
+            ("a { b: url(a%20b.svg) }", "not the path of a file"),
+            ("a { b: url(../a.svg", "does not end"),
+        ] {
+            std::fs::write(code.join("css/c.css"), text).unwrap();
+            let refused = read("css/c.css").err().unwrap();
+            assert!(refused.starts_with("the style sheet `css/c.css` "), "{refused}");
+            assert!(refused.contains(problem), "{refused}");
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

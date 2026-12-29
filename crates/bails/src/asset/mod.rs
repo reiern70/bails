@@ -37,6 +37,19 @@
 //! let app = bails::App::builder().asset(&STYLE).build();
 //! ```
 //!
+//! # The files of a style sheet
+//!
+//! A style sheet of [`asset!`](crate::asset!), or of a template's `bails:asset`, names its pictures, its fonts and the
+//! sheets it imports relative to itself, as `url(img/cart.svg)`, `url(../fonts/a.woff2)` and `@import "base.css"`
+//! (#1813). They are compiled in and served with it, without being listed: each URL is written with the hash of its
+//! file, so the hash of the sheet changes when a file does. It holds in its [minified](#minified) form too, and in a
+//! [`Bundle`], which refuses an `@import`. A file that is not there, is outside the crate's directory or has an
+//! extension without a content type does not compile, nor do sheets that import each other.
+//!
+//! A URL from the root, `/img/a.svg`, one with a scheme, as `https:` or `data:`, and a fragment alone, `url(#mask)`,
+//! stay as they are written, and a query or a fragment after a file's name is kept. The sheet of an [`Asset::new`] is
+//! served as it is given.
+//!
 //! # In development
 //!
 //! An asset [`asset!`](crate::asset!) made in a build with debug assertions knows its file, and an application in
@@ -46,7 +59,8 @@
 //! [`AppBuilder::poll_interval`](crate::AppBuilder::poll_interval), when a page asks for the URL or the browser for the
 //! asset, and hashed only when its modification time or length changed. A request for the URL of another version of
 //! the asset gets the file as it is now, with `Cache-Control: no-cache`; any other path under `/_bails/` is still not
-//! found.
+//! found. A [style sheet](#the-files-of-a-style-sheet) is written with the hashes of its files as they are then, so a
+//! changed picture is seen at the next reload; a file it names that was not compiled in waits for the next build.
 //! Only files under the crate's directory are read, up to 16 MiB each; a file outside it, through a symbolic link, is
 //! served as compiled. [`Asset::bytes`] and the [bundles](Bundle) stay those compiled.
 //!
@@ -95,7 +109,6 @@
 //! ```
 
 mod bundle;
-mod css;
 mod development;
 mod minify;
 mod needs;
@@ -105,13 +118,14 @@ use std::fmt;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use bails_template::assets::{hash, with_hash};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use bytes::Bytes;
 use http::header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE};
 use http::request::Parts;
 use http::{HeaderValue, Method, Response, StatusCode};
-use sha2::{Digest, Sha256, Sha384};
+use sha2::{Digest, Sha384};
 
 pub use bundle::Bundle;
 pub(crate) use bundle::Bundles;
@@ -153,6 +167,8 @@ pub struct Asset {
     forms: &'static [(&'static str, &'static str, &'static Asset)],
     /// The assets it needs (#1578).
     needs: &'static [&'static Asset],
+    /// The files a style sheet names with relative URLs, each with its path as the sheet writes it (#1813).
+    files: &'static [(&'static str, &'static Asset)],
 }
 
 impl Asset {
@@ -178,6 +194,7 @@ impl Asset {
             integrity: OnceLock::new(),
             forms: &[],
             needs: &[],
+            files: &[],
         }
     }
 
@@ -201,6 +218,7 @@ impl Asset {
             integrity: OnceLock::new(),
             forms: &[],
             needs: &[],
+            files: &[],
         }
     }
 
@@ -214,6 +232,10 @@ impl Asset {
         bytes: &'static [u8],
         source: Option<&'static development::File>,
     ) -> Self {
+        assert!(
+            climbs(file) <= segments(module),
+            "a style sheet names a file too many folders above the module of its asset"
+        );
         Self {
             name: file,
             module: Some(module),
@@ -229,6 +251,7 @@ impl Asset {
             integrity: OnceLock::new(),
             forms: &[],
             needs: &[],
+            files: &[],
         }
     }
 
@@ -271,6 +294,13 @@ impl Asset {
     /// The asset with its forms in styles and languages, `("", "es", &LOGO_ES)`, `""` for none (#245).
     pub const fn with_forms(mut self, forms: &'static [(&'static str, &'static str, &'static Asset)]) -> Self {
         self.forms = forms;
+        self
+    }
+
+    /// The style sheet with the files it names, whose hashes its bytes have (#1813).
+    #[doc(hidden)]
+    pub const fn __with_files(mut self, files: &'static [(&'static str, &'static Asset)]) -> Self {
+        self.files = files;
         self
     }
 
@@ -372,7 +402,8 @@ impl Asset {
         self.source.is_some()
     }
 
-    /// The asset's content, as compiled.
+    /// The asset's content, as compiled: a [style sheet's](self#the-files-of-a-style-sheet) with the hashes of the files
+    /// it names.
     pub fn bytes(&self) -> &'static [u8] {
         self.bytes
     }
@@ -418,11 +449,41 @@ impl Asset {
     }
 }
 
+/// How many folders `file` climbs: the `../` it starts with.
+const fn climbs(file: &str) -> usize {
+    let bytes = file.as_bytes();
+    let mut count = 0;
+    while bytes.len() >= 3 * (count + 1)
+        && bytes[3 * count] == b'.'
+        && bytes[3 * count + 1] == b'.'
+        && bytes[3 * count + 2] == b'/'
+    {
+        count += 1;
+    }
+    count
+}
+
+/// How many segments the path `module` has.
+const fn segments(module: &str) -> usize {
+    let bytes = module.as_bytes();
+    let (mut at, mut count) = (0, 1);
+    while at + 1 < bytes.len() {
+        if bytes[at] == b':' && bytes[at + 1] == b':' {
+            count += 1;
+            at += 1;
+        }
+        at += 1;
+    }
+    count
+}
+
 /// The name of the file `file` below the path of the module `module`: `shop/cart/cart.css` for `cart.css` in
-/// `shop::cart`.
+/// `shop::cart`, and `shop/cart.css` for `../cart.css`, as a browser resolves the URL in a style sheet (#1813).
 fn below(module: &str, file: &str) -> String {
     let mut name = String::with_capacity(module.len() + file.len() + 1);
-    for segment in module.split("::") {
+    let climbs = climbs(file);
+    let file = &file[3 * climbs..];
+    for segment in module.split("::").take(segments(module).saturating_sub(climbs)) {
         name.push_str(segment.strip_prefix("r#").unwrap_or(segment));
         name.push('/');
     }
@@ -445,13 +506,11 @@ pub mod __private {
 /// The URL of a file named `name` with the content `bytes`, with a hash of its content before its extension unless
 /// its name is `hashed` already, and its entity tag.
 fn made(name: &str, bytes: &[u8], hashed: bool) -> (String, String) {
-    let digest = Sha256::digest(bytes);
-    let hash: String = digest[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+    let hash = hash(bytes);
     let url = if hashed {
         format!("{RESOURCES_PATH}{name}")
     } else {
-        let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
-        format!("{RESOURCES_PATH}{stem}-{hash}.{extension}")
+        format!("{RESOURCES_PATH}{}", with_hash(name, &hash))
     };
     (url, hash)
 }
@@ -547,6 +606,9 @@ impl Assets {
                 );
             }
             self.add(form);
+        }
+        for (_, file) in asset.files {
+            self.add(file);
         }
         if asset.source.is_some() {
             let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));

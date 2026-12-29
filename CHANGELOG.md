@@ -77,6 +77,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   named. In `bails-test`, `assert_page` and `params` know the page there.
 - An Ajax update or insert of a component inside an `<svg>` or a `<math>` is read as SVG or MathML, and as HTML inside a
   `<foreignObject>` (#1812): a circle or a row of shapes vanished at its first update, without an error.
+- A style sheet of `asset!` or `bails:asset` brings the files it names with relative URLs, its pictures, its fonts and
+  the sheets it imports (#1813): each is compiled in and served, and the sheet has its URL with its hash. They were not
+  found. To do: a file such a sheet names that is not there does not compile any more; put it next to the sheet, write
+  its URL from the root, or make the sheet with `Asset::new`, which serves it as it is given.
 
 ## 0.2.0 (2026-12-26)
 

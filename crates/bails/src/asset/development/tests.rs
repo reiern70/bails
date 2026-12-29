@@ -47,6 +47,8 @@ fn an_asset_of_asset_is_named_below_its_module() {
         asset.made().0
     );
     assert_eq!(super::super::below("r#type::icons", "a/b.svg"), "type/icons/a/b.svg");
+    assert_eq!(super::super::below("shop::cart", "../a.svg"), "shop/a.svg");
+    assert_eq!(super::super::below("shop::cart", "../../img/a.svg"), "img/a.svg");
     assert_eq!(format!("{:?}", asset.source.unwrap()), "File { .. }");
 }
 
@@ -263,6 +265,37 @@ async fn the_url_of_a_minified_form_answers_with_it_and_never_with_the_file() {
             "the file as it is now, never the minified form; minifying: {minifying}"
         );
     }
+}
+
+#[test]
+fn a_style_sheet_has_the_urls_of_its_files_as_they_are_now() {
+    let dir = Crate::new();
+    dir.write("img/a.css", "a {}");
+    let (picture, _) = sourced(&dir, "img/a.css");
+    let sheet = |hash: &str| format!("@import url(img/a-{hash}.css?v=1);");
+    dir.write("cart.css", "@import url(img/a.css?v=1);");
+    let (_, source) = sourced(&dir, "cart.css");
+    let compiled = sheet(picture.etag()).leak().as_bytes();
+    let files = vec![("img/a.css", picture)].leak();
+    let asset: &'static Asset = Box::leak(Box::new(
+        Asset::__in_module("shop::cart", "cart.css", "text/css", compiled, Some(source)).__with_files(files),
+    ));
+    assert!(changed(asset, source, Duration::ZERO).is_none(), "unchanged");
+
+    dir.write("img/a.css", "a { color: red }");
+    let now = changed(picture, picture.source.unwrap(), Duration::ZERO).expect("changed");
+    let written = changed(asset, source, Duration::ZERO).expect("its file changed");
+    assert_eq!(&written.bytes[..], sheet(now.etag).as_bytes());
+
+    // The sheet itself, which names another file than the compiled one too.
+    dir.write("cart.css", "@import url(img/a.css); b { c: url(new.png) }");
+    let written = changed(asset, source, Duration::ZERO).expect("changed");
+    let text = format!("@import url(img/a-{}.css); b {{ c: url(new.png) }}", now.etag);
+    assert_eq!(&written.bytes[..], text.as_bytes());
+
+    dir.write("img/a.css", "a {}");
+    dir.write("cart.css", "@import url(img/a.css?v=1);");
+    assert!(changed(asset, source, Duration::ZERO).is_none(), "changed back");
 }
 
 #[tokio::test]

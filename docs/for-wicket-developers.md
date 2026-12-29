@@ -1624,6 +1624,20 @@ static NAMED: Asset = Asset::new("shop/cart.css", "text/css; charset=utf-8", b".
 
 From the documentation of [`crates/bails/src/asset/mod.rs`](../crates/bails/src/asset/mod.rs).
 
+A style sheet of `asset!`, or of a template's `bails:asset`, names its pictures and fonts relative to itself, and the
+sheets it imports, as in Wicket's package with `CssUrlReplacer` (#1813):
+
+```css
+@import "base.css";
+
+.cart {
+    background: url(img/cart.svg);
+}
+```
+
+Naming the sheet brings the files: they are compiled in, and the sheet is served with the hash of each in its URL, so a
+changed picture is fetched again. A file that is not there does not compile. `Asset::new` serves a sheet as it is given.
+
 The hash in the URL is Wicket's `FilenameWithVersionResourceCachingStrategy` with a content hash, always on: in
 production it is the compiled content's, and the answer is kept for a year; in development, an asset of `asset!` is
 read again when its file changes, and its URL has the hash of the file as it is now (see

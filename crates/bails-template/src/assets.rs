@@ -1,6 +1,22 @@
 //! The files of assets next to the code or a template (#255): the paths `asset!` and `bails:asset` take, the content
 //! types of their extensions, and the names of their minified forms (#323).
 
+use sha2::{Digest, Sha256};
+
+/// The hash of an asset's content that its URL has.
+pub fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// `path` with `hash` before its extension, as the URL of an asset: `img/a-<hash>.svg` for `img/a.svg`.
+pub fn with_hash(path: &str, hash: &str) -> String {
+    let (stem, extension) = path.rsplit_once('.').unwrap_or((path, ""));
+    format!("{stem}-{hash}.{extension}")
+}
+
 /// The content types of the extensions an asset's file may have without naming its content type.
 pub const CONTENT_TYPES: &[(&str, &str)] = &[
     ("css", "text/css; charset=utf-8"),
@@ -15,11 +31,15 @@ pub const CONTENT_TYPES: &[(&str, &str)] = &[
     ("gif", "image/gif"),
     ("webp", "image/webp"),
     ("avif", "image/avif"),
+    ("apng", "image/apng"),
     ("ico", "image/x-icon"),
+    ("cur", "image/x-icon"),
     ("woff", "font/woff"),
     ("woff2", "font/woff2"),
     ("ttf", "font/ttf"),
     ("otf", "font/otf"),
+    ("ttc", "font/collection"),
+    ("eot", "application/vnd.ms-fontobject"),
     ("wasm", "application/wasm"),
     ("txt", "text/plain; charset=utf-8"),
 ];
