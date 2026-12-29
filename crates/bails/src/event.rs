@@ -220,7 +220,8 @@ fn parsed_param<T: std::str::FromStr>(name: &str, value: &str) -> Result<T> {
         return Err(crate::Error::new(
             crate::ErrorKind::BadRequest,
             format!(
-                "the parameter `{name}` has {} bytes, more than {}",
+                "the parameter `{name}` has {} bytes, more than {}: a handler reads a longer one with \
+                 `cx.params().get(\"{name}\")`",
                 value.len(),
                 crate::ajax::PARAM_VALUE_LIMIT
             ),
@@ -803,6 +804,21 @@ impl<'r> EventContext<'r> {
     ///
     /// fn row(cx: &EventContext<'_>) -> bails::Result<Option<u32>> {
     ///     cx.param::<u32>("row")
+    /// }
+    /// ```
+    ///
+    /// A longer value, such as a WebRTC description a script sends with `Bails.fire`, is read with
+    /// [`params`](Self::params), which only the request's body limit bounds (#1863); those of the page's own query come
+    /// first there. The handler sets a limit of its own:
+    ///
+    /// ```
+    /// use bails::{Error, ErrorKind, EventContext, Result};
+    ///
+    /// fn description<'r>(cx: &EventContext<'r>) -> Result<&'r str> {
+    ///     cx.params()
+    ///         .get("data")
+    ///         .filter(|data| data.len() <= 64 * 1024)
+    ///         .ok_or_else(|| Error::new(ErrorKind::BadRequest, "no description, or one too long"))
     /// }
     /// ```
     ///

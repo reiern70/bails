@@ -367,7 +367,8 @@ async fn a_parameter_that_is_no_value_of_its_type_fails_the_event_as_a_bad_reque
         (
             "tag",
             long.as_str(),
-            "the parameter `tag` has 4097 bytes, more than 4096",
+            "the parameter `tag` has 4097 bytes, more than 4096: a handler reads a longer one with \
+             `cx.params().get(\"tag\")`",
         ),
     ] {
         let mut tester = started(builder().build()).await;

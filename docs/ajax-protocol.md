@@ -313,8 +313,9 @@ the browser download without leaving the page (#179). The names are constants in
   first of the body's, or `param_values::<T>(name)`, each, typed with `FromStr`: a value longer than 4096 bytes, or
   no `T`, is an error of kind `BadRequest`, which the handler passes to `EventContext::fail(error)`, and the answer is
   `400`, as for any other request the server refuses, whose text tells why only in development, and the state stays
-  as it was. A name of Bails' own is an error of kind `Internal`. A parameter is the user's input: the browser could
-  send any.
+  as it was. A longer value, such as a WebRTC description a script gives `Bails.fire`, which sends it whole, is read
+  with `EventContext::params().get(name)`, which only the body's limit bounds (#1863). A name of Bails' own is an
+  error of kind `Internal`. A parameter is the user's input: the browser could send any.
 
 ## Answer
 
@@ -603,6 +604,8 @@ The page's own scripts reach the client as `window.Bails`:
   of the attribute `data-bails-on-<event>` of `element` or of the closest element around it that has one, with
   `fields` after the tokens. `fields` is an object whose values are text, numbers or booleans, or lists of them sent
   under the same name; `null` and `undefined` send nothing, and `bails-state` and `bails-token` are the client's own.
+  A value is sent whole, whatever its length, but `EventContext::param` reads one of at most 4096 bytes (see
+  [Request](#request)).
   It returns whether the client took the event: not when no element has the attribute, as when the component is
   disabled, or when the page is going away. An event it took goes as the element's Ajax attributes say (#186): its
   throttle may hold it, and its channel drop it. A widget sends its events so (#23), as a data table its row actions (#62).

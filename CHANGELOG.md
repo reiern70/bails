@@ -31,6 +31,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - An Ajax event that leaves the page's state as it was leaves the browser's URL as well (#1862): the first one gave a
   page just opened the URL of its version. It saved no version already, whatever the event. To do: nothing, unless a test
   or a script reads the version from the URL after such an event.
+- The error of `EventContext::param` for a value longer than 4096 bytes says how to read it, and so does its
+  documentation (#1863): with `cx.params().get(…)`.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
 
