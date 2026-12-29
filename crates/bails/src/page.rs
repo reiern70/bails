@@ -30,6 +30,7 @@ use crate::form::{
 use crate::given::Gift;
 use crate::headers::PagePolicy;
 use crate::session::SessionCell;
+use crate::state::InstanceId;
 use crate::{
     Announcement, Answer, Binding, BoxFuture, Child, Component, ComponentPath, Computed, Event, EventContext, Head,
     Language, Lens, Markup, Model, Params, RenderContext, ResourceContext, Result, SessionData, SessionGuard,
@@ -1268,6 +1269,8 @@ pub struct PageContext<'r> {
     texts: Option<&'r crate::text::Texts>,
     /// The page's template, whose texts come first (#261).
     template: Option<&'static Markup>,
+    /// The page's instance (#1861); none outside a page.
+    instance: Option<InstanceId>,
 }
 
 /// What a page about to be shown needs to send the browser elsewhere (#270, #296): where to, once it does; the page's
@@ -1294,7 +1297,13 @@ impl Going<'_> {
 }
 
 impl<'r> PageContext<'r> {
-    pub(crate) fn new(exchange: &'r Exchange, routes: &'r Routes, template: Option<&'static Markup>) -> Self {
+    /// The context of the page `instance`, in the request of `exchange`.
+    pub(crate) fn new(
+        exchange: &'r Exchange,
+        routes: &'r Routes,
+        template: Option<&'static Markup>,
+        instance: InstanceId,
+    ) -> Self {
         Self::of(
             &exchange.parts,
             &exchange.session,
@@ -1302,6 +1311,12 @@ impl<'r> PageContext<'r> {
         )
         .with_routes(routes)
         .with_texts(&exchange.texts, template)
+        .of_page(Some(instance))
+    }
+
+    /// The same context, of the page `instance`.
+    pub(crate) fn of_page(self, instance: Option<InstanceId>) -> Self {
+        Self { instance, ..self }
     }
 
     /// Lets the page set any `Cache-Control`, as it is stateless (#1381).
@@ -1373,6 +1388,7 @@ impl<'r> PageContext<'r> {
             event: None,
             texts: None,
             template: None,
+            instance: None,
         }
     }
 
@@ -1868,6 +1884,40 @@ impl<'r> PageContext<'r> {
     /// [`SessionKey`](crate::SessionKey).
     pub fn session_key(&self) -> Option<crate::SessionKey> {
         self.session.key()
+    }
+
+    /// The key of the page (#1861), one tab's: the same in its `init`, its `load` and its render, in the events sent to
+    /// it, as [`EventContext::page_key`](crate::EventContext::page_key) gives it, and in what a
+    /// [`ConnectionListener`](crate::lifecycle::ConnectionListener) hears of it. So a page marks its own row among the
+    /// pages connected. Another one once a login renewed the session's id.
+    ///
+    /// `None` when there is no [`session_key`](Self::session_key), and outside a page, as in a mounted resource.
+    ///
+    /// ```
+    /// # use bails::{PageContext, push::PageKey};
+    /// # fn own(connected: &[PageKey], cx: &PageContext<'_>) -> Option<usize> {
+    /// let own = cx.page_key()?;
+    /// connected.iter().position(|page| *page == own)
+    /// # }
+    /// ```
+    pub fn page_key(&self) -> Option<crate::push::PageKey> {
+        let instance = self.instance?;
+        self.session.key().map(|_| self.session.page_key(instance))
+    }
+
+    /// The values a handler left under `key` for the next page the browser shows, with
+    /// [`EventContext::leave_for_next_page`](crate::EventContext::leave_for_next_page) (#1861), oldest first: for a
+    /// [`load`](DataPage::load) that puts them into the page's data, where its components and conditions find them, such
+    /// as recovery codes shown once in a [`ListView`](crate::ListView).
+    ///
+    /// The answer that shows the page, or updates its components, takes them: the next request finds none. One that
+    /// sends the browser elsewhere leaves them for the page it shows next. None while a guard of the
+    /// [session](Self::session) lives.
+    pub fn left_for_next_page(&self, key: &str) -> Vec<serde_json::Value> {
+        self.session
+            .borrow()
+            .map(|mut session| session.read_next_page(key))
+            .unwrap_or_default()
     }
 
     /// Sets `cookie` on the answer, should the request succeed or redirect (#239); in place of one of the same name,

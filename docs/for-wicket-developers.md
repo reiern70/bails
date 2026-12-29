@@ -2426,7 +2426,7 @@ What the sections above do not name, in short; each name's API documentation has
 | `setDefaultFormProcessing(false)` | `Button::keep_input`, or `take_input(path)` for one field; `cx.input` and `cx.clear_input` in its handler (#1383) |
 | `Button` beside an `AjaxButton` | `Button::posts_page` (#471) |
 | `FeedbackPanel.setMaxMessages`, a sorting comparator | `FeedbackPanel::max_messages`, `ordered_by`, `errors_first` (#1161) |
-| `Session.info` shown after a redirect | `cx.message_on_next_page(level, text)`, shown by the next page's `FeedbackPanel` (#278) |
+| `Session.info` shown after a redirect | `cx.message_on_next_page(level, text)`, shown by the next page's `FeedbackPanel` (#278); any value with `cx.leave_for_next_page(key, value)`, which that page's `load` or a component reads with `left_for_next_page(key)` (#1861) |
 
 ### Ajax
 

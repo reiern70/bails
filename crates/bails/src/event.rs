@@ -1244,7 +1244,7 @@ impl<'r> EventContext<'r> {
     /// Leaves `value` under `key` for the next page the browser shows, wherever the event takes it (#278): kept in the
     /// session, as [`message_on_next_page`](Self::message_on_next_page)'s messages are, until a component of a page
     /// takes it while it renders, with [`RenderContext::left_for_next_page`](crate::RenderContext::left_for_next_page),
-    /// then gone. A layer shows its own messages so, written on the server, with or without the client. A session keeps
+    /// or until its [`load`](DataPage::load) does, with [`PageContext::left_for_next_page`], then gone. A layer shows its own messages so, written on the server, with or without the client. A session keeps
     /// 64 of them at most, the newest.
     pub fn leave_for_next_page(&mut self, key: impl Into<String>, value: serde_json::Value) {
         self.session.lock().keep_for_next_page(key.into(), value);
@@ -2210,6 +2210,7 @@ impl<'r> EventContext<'r> {
         PageContext::of(self.parts, self.session, (&self.language, &self.locale))
             .with_routes(self.routes)
             .with_texts(self.texts, None)
+            .of_page(self.instance)
     }
 
     /// The value of type `T` the nearest component around the one the event is sent to gives, or that component itself

@@ -24,6 +24,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   form sent a choice nobody had made and `required` never refused it.
 - `ComponentExt::with_resource_async` takes a handler that waits (#1860): a file kept in the database is read when it is
   asked for, by a component of a page that checked already who may have it, in place of a mounted `Resource`.
+- `PageContext::page_key` gives the key of the page in its `init`, its `load` and its render (#1861), the one of
+  `EventContext::page_key` and of what a `ConnectionListener` hears, so a page finds its own row among those connected.
+  `PageContext::left_for_next_page` gives `load` what an event left for the page, so a `ListView` and a `visible_when`
+  show it.
 - **Bails Widgets**: the style sheet of `Chart`, and of a `Crud` with a chart, is served (#1884). The page asked for it
   and got a 404, so the chart was black, its letters too large.
 

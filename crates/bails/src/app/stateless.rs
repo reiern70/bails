@@ -409,7 +409,7 @@ pub(super) async fn answer<P: DataPage>(
         // Without the client, the answer is the file, and the browser stays on the page.
         let urls = StatelessUrls::of::<P>(app, route, exchange, &base, at.0, &page.state)?;
         if download.unfound().is_some() {
-            let cx = PageContext::new(exchange, &app.routes, P::template());
+            let cx = PageContext::new(exchange, &app.routes, P::template(), at.0);
             let page = load::<P>(page.state, &cx).await?;
             by_handles::<P>(Wanted::default(), &ByHandle::default(), Some(&mut download), &page, &cx)?;
         }
@@ -430,7 +430,7 @@ pub(super) async fn answer<P: DataPage>(
             visits,
             for_messages,
         } = Asked::of(requested.filter(|_| !anew), rejected)?;
-        let cx = || PageContext::new(exchange, &app.routes, P::template());
+        let cx = || PageContext::new(exchange, &app.routes, P::template(), at.0);
         if let Some(wanted) = wanted {
             if fresh.is_none() {
                 page = load::<P>(page.state, &cx()).await?;
@@ -513,7 +513,7 @@ async fn whole<P: DataPage>(
     let mark = app.hub.mark();
     let going = std::sync::Mutex::new(None);
     let page_url = exchange.page_url();
-    let cx = PageContext::new(exchange, &app.routes, P::template()).showing(crate::page::Going {
+    let cx = PageContext::new(exchange, &app.routes, P::template(), instance).showing(crate::page::Going {
         to: &going,
         page_url: &page_url,
         base: exchange.base_path.as_ref(),
