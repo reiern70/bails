@@ -84,6 +84,8 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   `CountryNames` and `LanguageNames` show the codes of ISO 3166-1 and the tags of languages in the page's language, and
   their `values()` are all of them. And `sorted_by_label()` of every field of choices, those of Bails Widgets too, shows
   the choices in the order of their labels, as the page's language orders them, whatever renderer they have.
+- Development warns of a `Button` with no form to submit, whose handler never runs (#1849): it wants a form around it,
+  one named with `submits`, or to be a `Link`.
 
 ## 0.2.0 (2026-12-26)
 
