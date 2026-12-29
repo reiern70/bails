@@ -27,6 +27,9 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - **Bails Widgets**: a `ZonedDatePicker` keeps the moment there was when its form is saved with the same time, of the two
   a time has as the clocks go back (#1842); it was refused, or moved an hour back with `earlier_when_twice`. It shows
   both, with their offsets, for the user to choose, once it holds such a time or has refused it.
+- `EventContext::message_for` takes a component's `Handle` too, `cx.message_for(&PASSWORD, Level::Error, "…")`, or its
+  path as a text (#1844), where it took a `ComponentPath` alone. To do: nothing, unless its first argument was made by
+  `.into()` or `.parse()`, whose type the compiler now has to be told.
 
 ## 0.2.0 (2026-12-26)
 

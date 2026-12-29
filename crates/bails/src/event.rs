@@ -379,6 +379,9 @@ pub struct EventContext<'r> {
     updates: Vec<String>,
     /// What was asked for components by their handles (#1373).
     by_handle: ByHandle,
+    /// The messages for components named by their handles (#1844): the place of each among the feedback's, and the
+    /// handle, which the page's tree resolves once the event is handled.
+    messages_by_handle: Vec<(usize, Sought)>,
     /// The visits asked for (#1378): the components they start below, and their visitors.
     visits: Vec<(Address, AnswerVisitor)>,
     /// The components to render when the event left messages of theirs that no panel shows (#1528).
@@ -649,6 +652,7 @@ impl<'r> EventContext<'r> {
             keep: false,
             updates: Vec::new(),
             by_handle: ByHandle::default(),
+            messages_by_handle: Vec::new(),
             visits: Vec::new(),
             for_messages: Vec::new(),
             places: Vec::new(),
@@ -1179,7 +1183,7 @@ impl<'r> EventContext<'r> {
         self.message_for(path, level, text);
     }
 
-    /// Adds a message of `level` for the component at `path`, which the page shows next, in its
+    /// Adds a message of `level` for `component`, which the page shows next, in its
     /// [`FeedbackPanel`](crate::form::FeedbackPanel)s (#9): the page that renders after this event, and that version
     /// of the page when it is shown again. The messages do not go with [`redirect`](Self::redirect) to another page.
     ///
@@ -1187,8 +1191,25 @@ impl<'r> EventContext<'r> {
     /// `cx.success(Text::new("thanks").with("name", name))`. It is looked up among the texts of the component the event
     /// was sent to, as [`text`](Self::text) looks it up, whichever component the message is about; the event fails when
     /// it is missing.
-    pub fn message_for(&mut self, path: ComponentPath, level: Level, text: impl Into<MessageText>) {
+    ///
+    /// `component` is the [`Handle`] it carries (#1844), as a message that only the handler finds, «Wrong password.»,
+    /// goes to its field with `cx.message_for(&PASSWORD, Level::Error, "Wrong password.")`; or, where there is no
+    /// handle to give, its path from the page's root. The handle is looked for on the page as the event leaves it: of
+    /// several components that carry it, the one nearest to the component whose event runs is meant. The event fails
+    /// with an error of kind [`Internal`](ErrorKind::Internal) when none carries it, or two are as near.
+    pub fn message_for(&mut self, component: impl Named, level: Level, text: impl Into<MessageText>) {
+        let (path, handle) = match component.address() {
+            Address::Handle(handle) => (self.path.clone(), Some(handle)),
+            Address::Path(path) => match ComponentPath::parse(&path) {
+                Ok(path) => (path, None),
+                Err(error) => return self.fail(Error::new(ErrorKind::Internal, error.to_string())),
+            },
+        };
         if let Some(message) = self.asked(Message::new(path, level, text)) {
+            if let Some(handle) = handle {
+                let sought = self.sought(handle);
+                self.messages_by_handle.push((self.feedback.messages().len(), sought));
+            }
             self.feedback.push(message);
         }
     }
@@ -2320,6 +2341,19 @@ impl<'r> EventContext<'r> {
     /// components.
     pub(crate) fn updates_components(&self) -> bool {
         self.keep && self.redirect.is_none()
+    }
+
+    /// Whether a message waits for the component that carries a handle (#1844).
+    pub(crate) fn has_messages_by_handle(&self) -> bool {
+        !self.messages_by_handle.is_empty()
+    }
+
+    /// Gives each message for a handle the path `find` finds of it (#1844).
+    pub(crate) fn place_messages(&mut self, find: impl Fn(&Sought) -> Result<ComponentPath>) -> Result<()> {
+        for (at, sought) in std::mem::take(&mut self.messages_by_handle) {
+            self.feedback.move_message(at, find(&sought)?);
+        }
+        Ok(())
     }
 
     /// The messages added and the input kept, which the page shows next.

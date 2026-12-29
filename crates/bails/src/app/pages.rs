@@ -812,6 +812,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(scope) = scope.take() {
                 cx.targeted(scope.take_target(true));
             }
+            // The messages for handles find their components on the page as the event leaves it (#1844).
+            if cx.has_messages_by_handle() {
+                if partial && fresh.is_none() {
+                    page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes, P::template())).await?;
+                }
+                cx.place_messages(|sought| {
+                    let carriers = carriers_near::<P>(&page, sought.handle, &sought.from)?;
+                    sought.handle.one(&carriers, &sought.from)
+                })?;
+            }
             let closes_popup = cx.closes_popup();
             let redirect = cx.take_redirect();
             let opens = cx.take_opens();
