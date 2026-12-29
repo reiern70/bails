@@ -463,6 +463,9 @@ The record is kept in the page's state, which Bails stores with `postcard`: a fo
 its values. A field whose `Deserialize` reads any form, as `rust_decimal`'s `Decimal` does by default, is kept in its
 `str` form, as the price above.
 
+The table is an `AntiliaTable`, which `Crud::table` gives to change: a row looks like its data with
+`.table(|table| table.row_attributes(|product| TagAttributes::new().class_when("sold-out", …)))`.
+
 ## Saving, and what someone else saved
 
 «Save» checks the form as any form; refused, the dialog stays open with the messages, and nothing is written. Taken,
