@@ -31,8 +31,10 @@
 //! The panel takes the struct that the `#[template]` macro writes for its element ([`Crud::with_children`]), as a
 //! [`Dialog`] or a [`Form`] takes theirs: at the columns' element, the [`Columns`], [`Column`]s as an
 //! [`AntiliaTable`]'s; at the form's, a [`Container`] (or [`Fields`]) of components of the record, not of the page:
-//! `TextField::new(lens!(Product => name))`, which the panel points at the record the dialog edits. The form holds
-//! fields; a check of the whole record is a [validator](Crud::validator).
+//! `TextField::new(lens!(Product => name))`, which the panel points at the record the dialog edits. A check of
+//! the whole record is a [validator](Crud::validator). A [`Button`] among the fields that
+//! [keeps the input](Button::keep_input) or [skips the checks](Button::skip_validation), as an «Add a line» does, runs
+//! its handler on the record and leaves the dialog open; the panel saves for every other one, as for «Save».
 //!
 //! # State and rows
 //!
@@ -162,6 +164,7 @@
 //! fields the refusal names, or above the form when it has none of them ([`Saved::Refused`]). «Delete» asks first, in a
 //! dialog of its own; the record is deleted at the version it was read at ([`Written`]): one gone since gets the warning
 //! above, and one the storage refuses to delete keeps the dialog open, which says so.
+//! A refusal with a [reason](bails::data::Refusal::because) says that, in place of the panel's text.
 //!
 //! Every [`CrudProvider`] keeps to the records the user may see ([scope](CrudProvider#scope)): the panel shows,
 //! reads, saves and deletes only those, as its records give them.
@@ -227,6 +230,7 @@
 use std::borrow::{Borrow, Cow};
 use std::future::ready;
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use bails::asset::Asset;
@@ -1147,7 +1151,11 @@ struct Panel<T, P: Records> {
     look: Arc<WidgetLook<T>>,
     master: Option<Arc<MasterOf<T>>>,
     permits: Arc<Permits>,
+    permits_record: Option<Arc<PermitsRecord<P::Row>>>,
 }
+
+/// What a panel asks before it edits or deletes one record ([`Crud::permits_record`]).
+type PermitsRecord<R> = dyn Fn(Write, &R) -> bool + Send + Sync;
 
 /// What a panel asks before it creates, edits or deletes a record ([`Crud::permits`]).
 type Permits = dyn Fn(Write) -> bool + Send + Sync;
@@ -1220,6 +1228,7 @@ where
                 look: Arc::new(WidgetLook::default()),
                 master: None,
                 permits: Arc::new(|_| true),
+                permits_record: None,
             },
             parts: PhantomData,
         }
@@ -1623,6 +1632,40 @@ impl<T, P: Records, K> Crud<T, P, K> {
         self
     }
 
+    /// The same panel, which edits or deletes a record only when `permits` says so of it, for the request being answered,
+    /// besides what [`permits`](Self::permits) says of all (#1834): the row of another shows no «Edit» or no «Delete»,
+    /// and the events that would open its dialog, save it or delete it are refused. It is asked of the record as the
+    /// records hold it, read again before a save or a delete, never as the form changed it, and not of a new one.
+    ///
+    /// ```
+    /// # use antilia_widgets::crud::{Crud, Records, Write};
+    /// # struct User { id: u64, is_admin: bool }
+    /// # fn signed_in() -> Option<u64> { None }
+    /// # fn users<T: 'static, P: Records<Row = User>>(crud: Crud<T, P>) -> Crud<T, P> {
+    /// crud.permits_record(|write, user: &User| match write {
+    ///     Write::Delete => !user.is_admin && signed_in() != Some(user.id),
+    ///     _ => !user.is_admin,
+    /// })
+    /// # }
+    /// ```
+    pub fn permits_record(mut self, permits: impl Fn(Write, &P::Row) -> bool + Send + Sync + 'static) -> Self
+    where
+        P::Row: 'static,
+    {
+        let permits: Arc<PermitsRecord<P::Row>> = Arc::new(permits);
+        let of_row = Arc::clone(&permits);
+        self.panel.table = self.panel.table.withhold(move |row: &P::Row, mut actions| {
+            for act in [Act::Edit, Act::Delete] {
+                if !of_row(act.write(), row) {
+                    actions = actions.hide(act.action());
+                }
+            }
+            actions
+        });
+        self.panel.permits_record = Some(permits);
+        self
+    }
+
     /// The form's fields `ids` write the key of the record, for records whose key the user writes: they take input on a
     /// new record and are disabled on one edited.
     pub fn key_fields(mut self, ids: impl IntoIterator<Item = &'static str>) -> Self {
@@ -1965,6 +2008,9 @@ where
         let Some((key, Versioned { record, version })) = found else {
             return gone(cx, crud);
         };
+        if !self.permitted_of(act.write(), &record) {
+            return Err(not_permitted());
+        }
         let name = self.name_of(&record);
         let panel = self.crud_mut(state)?;
         let opened = (act == Act::Edit && self.on_edit.is_some()).then(|| record.clone());
@@ -2039,6 +2085,13 @@ where
             close_edit(self.crud_mut(state)?, cx, crud);
             return gone(cx, crud);
         };
+        if let Some(key) = &editing.key
+            && !self
+                .permits_stored(write, &parse_key::<P>(key)?, &within(&master, cx.page_context()))
+                .await?
+        {
+            return Err(not_permitted());
+        }
         let saved = self
             .records
             .save_record(&editing.draft, version, &within(&master, cx.page_context()))
@@ -2056,7 +2109,7 @@ where
                 close_edit(self.crud_mut(state)?, cx, crud);
                 return gone(cx, crud);
             }
-            Saved::Stale => return not_saved(cx, crud, CHANGED, &[]),
+            Saved::Stale => return not_saved(cx, crud, Text::new(CHANGED), &[]),
             Saved::Refused(refusal) => {
                 let key = match refusal.constraint {
                     Some(Constraint::Unique) => REFUSED_UNIQUE,
@@ -2067,9 +2120,10 @@ where
                 };
                 let shown = refusal.fields.iter().map(String::as_str);
                 let shown: Vec<&str> = shown.filter(|id| shows(&editing.draft, id)).collect();
-                return not_saved(cx, crud, key, &shown);
+                let text = refusal.reason.unwrap_or_else(|| Text::new(key));
+                return not_saved(cx, crud, text, &shown);
             }
-            Saved::Taken => return not_saved(cx, crud, TAKEN, &self.key_fields),
+            Saved::Taken => return not_saved(cx, crud, Text::new(TAKEN), &self.key_fields),
         };
         close_edit(self.crud_mut(state)?, cx, crud);
         let done = if editing.key.is_none() { ADDED } else { SAVED };
@@ -2080,6 +2134,23 @@ where
         }
         P::announce_change(cx, key, Some((editing.draft, editing.key.is_none())));
         Ok(())
+    }
+
+    /// Whether the application permits `write` of `record`, as the records hold it: [`Crud::permits_record`].
+    fn permitted_of(&self, write: Write, record: &P::Row) -> bool {
+        self.permits_record
+            .as_ref()
+            .is_none_or(|permits| permits(write, record))
+    }
+
+    /// The same of the record whose id is `key`, read again when the application says it of each record; true for one
+    /// gone, which the write itself tells of.
+    async fn permits_stored(&self, write: Write, key: &P::Id, cx: &PageContext<'_>) -> Result<bool> {
+        if self.permits_record.is_none() {
+            return Ok(true);
+        }
+        let stored = self.records.find_record(key, cx).await?;
+        Ok(stored.is_none_or(|stored| self.permitted_of(write, &stored.record)))
     }
 
     /// Deletes the record the dialog asked about: see [Saving and deleting](self#saving-and-deleting).
@@ -2095,16 +2166,18 @@ where
         let key = parse_key::<P>(&deleting.key)?;
         let written = match self.master(state, cx).await? {
             Some(master) => {
-                self.records
-                    .delete_record(&key, deleting.version, &within(&master, cx.page_context()))
-                    .await?
+                let within = within(&master, cx.page_context());
+                if !self.permits_stored(Write::Delete, &key, &within).await? {
+                    return Err(not_permitted());
+                }
+                self.records.delete_record(&key, deleting.version, &within).await?
             }
             None => Written::Gone,
         };
-        if written == Written::Refused {
+        if let Written::Refused(refusal) = written {
             self.crud_mut(state)?.deleting = Some(deleting);
             let form = path_below(crud, &[DELETE, "confirm"]);
-            let text = cx.text(DELETE_REFUSED)?;
+            let text = refusal.reason.unwrap_or_else(|| Text::new(DELETE_REFUSED));
             cx.message_for(form.clone(), Level::Error, text);
             cx.add_path(form.as_str());
             return Ok(());
@@ -2117,7 +2190,7 @@ where
                 (Level::Success, text)
             }
             Written::Changed => (Level::Warning, cx.text(DELETE_CHANGED)?),
-            Written::Gone | Written::Refused => (Level::Warning, cx.text(GONE)?),
+            Written::Gone | Written::Refused(_) => (Level::Warning, cx.text(GONE)?),
         };
         say(cx, crud, level, text);
         refresh(cx, crud, self.shows_groups_in(state));
@@ -3045,6 +3118,9 @@ struct EditForm<'a, T, P: Records> {
     /// The application's fields, and the element they are written with.
     fields: &'a dyn Component<P::Row>,
     markup: &'a Markup,
+    /// Whether the form took the input of the submit being answered: not one of a button that keeps the input, or that
+    /// skips its checks, which runs its own handler alone (#1836).
+    taken: AtomicBool,
 }
 
 impl<'a, T, P> EditForm<'a, T, P>
@@ -3077,7 +3153,9 @@ where
                 }),
                 &[Part::BUTTON],
             ),
-        });
+        })
+        // Enter in a field saves, though the fields may hold a button, which comes before «Save».
+        .default_button("save");
         // The form writes the attributes of the check; the handler runs in `validated`.
         let form = if crud.validating.is_some() {
             form.validating(|_, _| {})
@@ -3089,6 +3167,7 @@ where
             form: Box::new(form),
             fields,
             markup,
+            taken: AtomicBool::new(false),
         }
     }
 }
@@ -3138,6 +3217,9 @@ where
     ) -> BoxFuture<'b, Result<()>> {
         if event.name() != "submit" {
             return self.form.on_event(event, state, cx);
+        }
+        if !self.taken.swap(false, Ordering::Relaxed) {
+            return Box::pin(ready(Ok(())));
         }
         Box::pin(async move {
             let crud = cx.around(EDIT);
@@ -3189,7 +3271,9 @@ where
         true
     }
 
+    /// The record is saved as the form answers its event, once every handler ran.
     fn submit<'a>(&'a self, _state: &'a mut T, _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        self.taken.store(true, Ordering::Relaxed);
         Box::pin(std::future::ready(()))
     }
 
@@ -3264,10 +3348,9 @@ impl<'a, T: Send + Sync, R: Send + Sync + 'static, F: 'static> OnDraft<'a, T, R,
     }
 }
 
-/// Keeps the dialog that edits open with the text `key`, on the form's `fields`, or above the form without any.
-fn not_saved(cx: &mut EventContext<'_>, crud: &ComponentPath, key: &'static str, fields: &[&str]) -> Result<()> {
+/// Keeps the dialog that edits open with `text`, on the form's `fields`, or above the form without any.
+fn not_saved(cx: &mut EventContext<'_>, crud: &ComponentPath, text: Text, fields: &[&str]) -> Result<()> {
     let form = path_below(crud, &[EDIT, EDIT_FORM]);
-    let text = cx.text(key)?;
     if fields.is_empty() {
         cx.message_for(form.clone(), Level::Error, text.clone());
     }

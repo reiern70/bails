@@ -1,0 +1,13 @@
+antilia-crud-new-title = New product
+antilia-crud-edit-title = Edit product
+antilia-crud-delete-title = Delete product
+name = Name
+price = Price
+category = Category
+added = Date added
+products-edit-form-fields-name-label = Name
+products-edit-form-fields-price-label = Price
+products-edit-form-fields-category-label = Category
+products-edit-form-fields-added-label = Date added
+toy-too-expensive = A toy costs at most { $max }.
+last-product = A shop sells one product at least.
