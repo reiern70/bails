@@ -341,6 +341,22 @@ async fn an_application_served_without_the_sweep_tells_of_the_pages_gone_itself(
 }
 
 #[tokio::test]
+async fn a_test_does_not_wait_for_the_grace_period_of_an_application_built_elsewhere() {
+    let heard = Heard::default();
+    let app = builder(&heard).build();
+    let mut ana = opened(&app).await;
+    let mut bea = opened(&app).await;
+    ana.connect().await;
+    bea.connect().await;
+    ana.disconnect();
+    assert_eq!(ana.app().sweep_connections_after(Duration::from_secs(14)), 0);
+    assert_eq!(heard.take(), [OPENED, OPENED]);
+    assert_eq!(ana.app().sweep_connections_after(Duration::from_secs(15)), 1);
+    assert_eq!(heard.take(), ["ended Left"], "the one still connected stays");
+    assert_eq!(app.pusher().connection_count(Audience::from(CHAT)), 1);
+}
+
+#[tokio::test]
 async fn sockets_are_heard_alike_and_the_pusher_tells_who_is_connected() {
     let heard = Heard::default();
     let app = builder(&heard).websockets().push_grace(Duration::ZERO).build();

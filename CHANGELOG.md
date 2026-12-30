@@ -168,6 +168,17 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   would not read whole does not compile.
 - `bails::format` writes a moment in a time zone, `DateTime::in_zone(moment, &zone)`, and `Arg::in_zone` gives it to a
   text; and a month with its year, `Month`: «December 2026», «diciembre de 2026» (#1872).
+- `bails-test`: the tester loads the content of a lazy panel into its page (#1816), as Wicket's
+  `AjaxLazyLoadPanelTester`: `load_lazy`, or `load_all_lazy` for all those of the page, `load_lazy_if_ready` and
+  `load_lazy_within` for a panel with `ready_when`, and `assert_not_loaded`.
+- `focus` and `focus_path` give the focus to the control of a widget that draws around one, a `Dropdown`, a `DatePicker`,
+  an `Autocomplete` or a `Chips` (#1843): the element around it takes none, so it stayed where it was. In `bails-test`,
+  `assert_focus`, `assert_attribute` and `assert_required` find that control too. To do: `assert_no_attribute` fails now
+  for an attribute the control has.
+- `App::sweep_connections_after` tells the connection listeners of the pages that broke off as if that much time had
+  passed (#1883), so a test of an application built elsewhere need not wait for its `push_grace`.
+- `bails-test`: what `fire_with` sends of a field, as its `on_update` takes it, stays in the tester's page (#1891), as
+  in a browser: the form filled next sends it, where a test had to fill it in twice.
 - The check of a `SignInPanel` can answer that the password is right and something is still owed (#1873), as a code, a new
   password or terms to accept: it redirects to the page of that step and gives `Checked::Owes`, and nobody is signed in
   until that page does it. `Credentials::stay` tells that page whether the user asked to stay signed in. To do: nothing,

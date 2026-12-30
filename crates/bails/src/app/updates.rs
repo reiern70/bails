@@ -566,7 +566,8 @@ fn ancestor(path: &ComponentPath, at: usize) -> ComponentPath {
         .unwrap_or_default()
 }
 
-/// The markup id of the element of the component at `target`'s path, to focus; `None` when the page does not show it.
+/// The id of the element to focus for the component at `target`'s path: its own, or that of the control a widget has
+/// inside it (#1843); `None` when the page does not show it.
 ///
 /// A component whose element carries no id (#140) cannot be focused: an error in development, which says so; in
 /// production nothing is focused, with a warning the first time for each place in a template.
@@ -592,8 +593,8 @@ fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target, mode: Mode) -> 
                 || leaf.component.has_markup_id()
                 || matches!(leaf.component.form_part(), Some(FormPart::Form(_) | FormPart::Field(_)));
             match own {
-                Some(id) => found = Some(unescape(id)),
-                None if carried => found = Some(path.markup_id()),
+                Some(id) => found = Some(leaf.component.control_id(unescape(id))),
+                None if carried => found = Some(leaf.component.control_id(path.markup_id())),
                 None => {
                     problem = Some((
                         format!(

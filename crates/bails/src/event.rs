@@ -1635,7 +1635,8 @@ impl<'r> EventContext<'r> {
 
     /// Moves the focus to the element of the component that carries `component` once an Ajax answer is applied, and
     /// [keeps the page](Self::keep_page) (#10, #1373). The component is found as for [`add`](Self::add), but two equally
-    /// near are an error. The focus stays where it is when the page does not show the component.
+    /// near are an error. The focus stays where it is when the page does not show the component. Of a widget around a form
+    /// control, as a drop-down's, the control gets it (#1843).
     pub fn focus(&mut self, component: &Handle) {
         self.focus_named(component);
     }
