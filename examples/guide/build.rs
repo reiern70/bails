@@ -7,8 +7,9 @@
 use std::path::Path;
 use std::{env, fs};
 
-const PAGES: [&str; 7] = [
+const PAGES: [&str; 8] = [
     "converting-an-application",
+    "crud",
     "deploying",
     "forms",
     "migrating-from-wicket",

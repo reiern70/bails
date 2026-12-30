@@ -1058,6 +1058,7 @@ impl Table {
         let refusal = Refusal {
             constraint: Some(constraint),
             fields: columns.into_iter().map(field).collect(),
+            reason: None,
         };
         (refusal, key)
     }
@@ -2237,9 +2238,10 @@ impl<D: Dialect, R, N> SqlCrud<D, R, N> {
     /// ```
     ///
     /// An error of the hook is the save's, which then writes nothing; one caused by a `sqlx` error that refuses the
-    /// values, as a broken constraint, is [`Saved::Refused`], as one of the record's own row. The scopes are checked
-    /// after the hook, so the rows it writes count for a [condition](Self::scope_where). The audit log has the record's
-    /// own values alone.
+    /// values, as a broken constraint, is [`Saved::Refused`], as one of the record's own row, and so is a [`Refusal`]
+    /// the hook gives as its error, with its reason: `Err(Refusal::because(Text::new("room-is-full")).into())`. The
+    /// scopes are checked after the hook, so the rows it writes count for a [condition](Self::scope_where). The audit
+    /// log has the record's own values alone.
     pub fn after_save<F>(mut self, hook: F) -> Self
     where
         R: Identifiable,
@@ -2995,9 +2997,12 @@ fn constraint_of(told: &dyn DatabaseError) -> Option<Constraint> {
     }
 }
 
-/// Why the database refused what a hook wrote with a record of `table`, when that is what caused `error`, the hook's;
-/// else `error`.
+/// Why the database refused what a hook wrote with a record of `table`, or the hook did, when that is what caused
+/// `error`, the hook's; else `error`.
 fn refused_with<D: RecordsDialect>(table: &Table, error: Error) -> Result<Refusal> {
+    if let Some(refusal) = std::error::Error::source(&error).and_then(|cause| cause.downcast_ref::<Refusal>()) {
+        return Ok(refusal.clone());
+    }
     let told = std::error::Error::source(&error)
         .and_then(|cause| cause.downcast_ref::<sqlx::Error>())
         .and_then(sqlx::Error::as_database_error)
@@ -3864,7 +3869,7 @@ where
                 return self.written(0, key, cx).await;
             }
             if let Err(error) = hook.run(&mut transaction, key, cx).await {
-                return refused_with::<D>(&self.table, error).map(|_| Written::Refused);
+                return refused_with::<D>(&self.table, error).map(Written::Refused);
             }
             // The record met the conditions, and the rows the hook deleted may have been why. The columns are of its own
             // row, so the delete checks them itself.
@@ -3886,7 +3891,7 @@ where
             Ok(changed) => changed,
             Err(error) => {
                 refused::<D>(error)?;
-                return Ok(Written::Refused);
+                return Ok(Written::Refused(Refusal::default()));
             }
         };
         if changed > 0 {
@@ -3894,7 +3899,7 @@ where
             // A constraint checked at the end refuses the commit.
             if let Err(error) = transaction.commit().await {
                 refused::<D>(error)?;
-                return Ok(Written::Refused);
+                return Ok(Written::Refused(Refusal::default()));
             }
             return Ok(Written::Done);
         }

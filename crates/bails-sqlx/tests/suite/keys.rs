@@ -152,7 +152,10 @@ where
         Saved::Inserted(id) => json!(id.to_string()),
         other => json!(format!("{other:?}")),
     };
-    let written = |written: Written| json!(format!("{written:?}"));
+    let written = |written: Written| match written {
+        Written::Refused(_) => json!("Refused"),
+        other => json!(format!("{other:?}")),
+    };
     Ok(match op.op.as_str() {
         "count" => json!(records.count(&Filters::from(op.text.as_str()), cx).await?),
         // The keys of the rows, or the rows whole, past the first `version`.
