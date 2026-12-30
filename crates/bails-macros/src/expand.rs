@@ -417,6 +417,8 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
         fragment: false,
         enclosure: None,
         fragment_roots: Vec::new(),
+        assets: Vec::new(),
+        problem: None,
         module: quote!(::core::module_path!()),
         forms: has_forms,
     };
@@ -488,6 +490,9 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
         &mut statics,
         &mut impls,
     )?;
+    if let Some(problem) = statics.problem.take() {
+        return Err(syn::Error::new(path.span(), problem));
+    }
     let statics_items = &statics.items;
     // The files the template was read from, which development mode reads again when they change (#255), in a build
     // with debug assertions alone.
@@ -735,6 +740,8 @@ fn form_module(
         fragment: false,
         enclosure: None,
         fragment_roots: Vec::new(),
+        assets: Vec::new(),
+        problem: None,
         module: quote!(super::MODULE),
         forms: false,
     };
@@ -793,6 +800,9 @@ fn form_module(
     let fragment_roots: Vec<&Ident> = statics.fragment_roots.iter().map(|(markup, _)| markup).collect();
     let fragment_names = statics.fragment_roots.iter().map(|(_, name)| name);
     let own_files = own.files;
+    if let Some(problem) = statics.problem.take() {
+        return Err(at(problem));
+    }
     let items = &statics.items;
     let module = format_ident!("form_{n}");
     let doc = format!("The statics of the form of `{label}` in `{key}` (#245).");
@@ -841,12 +851,6 @@ fn message_attribute(attribute: &template::MessageAttribute) -> TokenStream {
     quote!(::bails::markup::MessageAttribute::new(#name, #key, #location))
 }
 
-/// The `PathAttribute` of a `bails:href` (#331).
-fn path_attribute(attribute: &template::PathAttribute) -> TokenStream {
-    let template::PathAttribute { name, path } = attribute;
-    quote!(::bails::markup::PathAttribute::new(#name, #path))
-}
-
 /// The `PageAttribute` of a `bails:page` (#159).
 fn page_attribute(attribute: &template::PageAttribute) -> TokenStream {
     let template::PageAttribute {
@@ -893,6 +897,10 @@ struct Statics {
     fragment_roots: Vec<(Ident, String)>,
     /// The path below which the `bails:asset`s are named (#245).
     module: TokenStream,
+    /// The `static`s of the files the markup names with `bails:asset` (#1814), each once.
+    assets: Vec<(PathBuf, Ident)>,
+    /// What is wrong with the first of them that cannot be an asset.
+    problem: Option<String>,
     /// Whether the template has forms in other languages, among whose roots its structs choose (#245).
     forms: bool,
 }
@@ -976,7 +984,7 @@ impl Statics {
                 Some(quote!(::bails::markup::Node::MessageAttribute(#attribute)))
             }
             Piece::PathAttribute(attribute) => {
-                let attribute = path_attribute(attribute);
+                let attribute = self.path_attribute(attribute);
                 Some(quote!(::bails::markup::Node::PathAttribute(#attribute)))
             }
             Piece::PageAttribute(attribute) => {
@@ -1144,7 +1152,7 @@ impl Statics {
         let paths = (!element.paths.is_empty()).then(|| {
             let statics = format_ident!("PATHS_{n}");
             let count = element.paths.len();
-            let paths = element.paths.iter().map(path_attribute);
+            let paths: Vec<TokenStream> = element.paths.iter().map(|path| self.path_attribute(path)).collect();
             self.items.push(quote! {
                 pub(super) static #statics: [::bails::markup::PathAttribute; #count] = [#(#paths),*];
             });
@@ -1155,6 +1163,45 @@ impl Statics {
             quote!(.with_label_for(#label))
         });
         quote!(::bails::markup::Element::new(#name, &#attributes, ::bails::markup::ElementKind::#kind)#paths #messages #label)
+    }
+
+    /// The `PathAttribute` of a `bails:href` (#331), or of a `bails:asset` (#1814), writing the `static` of its file.
+    fn path_attribute(&mut self, attribute: &template::PathAttribute) -> TokenStream {
+        let template::PathAttribute { name, path, asset } = attribute;
+        let Some(asset) = asset else {
+            return quote!(::bails::markup::PathAttribute::new(#name, #path));
+        };
+        if let Some((_, known)) = self.assets.iter().find(|(file, _)| *file == asset.file) {
+            return quote!(::bails::markup::PathAttribute::asset(#name, &#known));
+        }
+        // Named by its place in its package, not by the template's module, so the pages that share a layout share the
+        // URL of its pictures.
+        let named = package_path(&asset.file).unwrap_or_else(|| format!("templates/{path}"));
+        let expression = match bails_template::assets::path_problem(&named) {
+            Some(problem) => Err(problem),
+            None => crate::asset::with_forms(
+                &quote!(::bails::asset::Asset::__in_package),
+                &self.module,
+                &named,
+                &asset.file,
+                asset.content_type,
+                &crate::asset::crate_dir(),
+            ),
+        };
+        let expression = expression.unwrap_or_else(|problem| {
+            self.problem.get_or_insert(problem);
+            quote!()
+        });
+        let ident = format_ident!("ASSET_{}", self.next);
+        self.next += 1;
+        self.items.push(quote! {
+            pub(super) static #ident: ::bails::asset::Asset = #expression;
+            ::bails::asset::__private::inventory::submit! {
+                ::bails::asset::__private::TemplateAsset(&#ident)
+            }
+        });
+        self.assets.push((asset.file.clone(), ident.clone()));
+        quote!(::bails::markup::PathAttribute::asset(#name, &#ident))
     }
 
     /// The parts of the template's `<bails:head>`s, writing the `static`s of their markup.

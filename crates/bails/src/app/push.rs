@@ -374,10 +374,13 @@ impl Hub {
             }
         }
         // The page whose push ended its connection does not connect again; one that read too slowly does. A logout or a
-        // login, on any server, sends the session it ended a push that says only that.
+        // login, on any server, sends the session it ended a push that says only that, and `App::end_session` one that
+        // reloads its pages too (#1876).
         let end = match &entry.pushed.to {
             _ if !entry.pushed.push.end => None,
-            Audience::Session(_) if entry.pushed.push == Push::end() => Some(ConnectionEnd::SessionEnded),
+            Audience::Session(_) if entry.pushed.push == Push::end() || entry.pushed.push == Push::refused() => {
+                Some(ConnectionEnd::SessionEnded)
+            }
             _ => Some(ConnectionEnd::Pushed),
         };
         for id in gone {

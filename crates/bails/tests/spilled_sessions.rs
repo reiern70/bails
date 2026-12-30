@@ -57,6 +57,7 @@ async fn a_store_that_spills_every_session_passes_the_session_store_suite() {
     let store = MemorySessionStore::with_limit(1).spill(folder.path()).unwrap();
 
     SessionStoreSuite::new(&store).run().await;
+    SessionStoreSuite::new(&store).finding().await;
 }
 
 #[tokio::test]

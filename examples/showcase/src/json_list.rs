@@ -180,7 +180,7 @@ impl JsonList {
                     repaint_entry(cx, &USERS, &draft.id);
                     self.show(draft.id, cx);
                 }
-                Written::Changed | Written::Refused => cx.error(text("grid-changed")),
+                Written::Changed | Written::Refused(_) => cx.error(text("grid-changed")),
                 Written::Gone => {
                     gone(cx);
                     remove_entry(cx, &USERS, &draft.id);
@@ -204,7 +204,7 @@ impl JsonList {
                 }
                 remove_entry(cx, &USERS, &id);
             }
-            Written::Changed | Written::Refused => {
+            Written::Changed | Written::Refused(_) => {
                 cx.error(text("grid-changed"));
                 cx.add(&USERS);
             }

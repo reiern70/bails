@@ -261,6 +261,7 @@ async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<
         .run()
         .await;
     SessionStoreSuite::new(&store.sessions()).run().await;
+    SessionStoreSuite::new(&store.sessions()).finding().await;
     SessionIdSuite::new(store.sessions()).run().await;
     SpentSetSuite::new(&store.spent_set())
         .other_server(&other_server.spent_set())

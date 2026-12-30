@@ -51,6 +51,62 @@
 //! }
 //! ```
 //!
+//! # A second step
+//!
+//! When the password is right and something is still owed, as a code, a new password or terms to accept, the check keeps
+//! in the session whose step it is, sends the browser to the page that asks for it, and gives [`Checked::Owes`] (#1873).
+//! Nobody is signed in yet: the page of the step signs them in once it is done, as the panel does without one.
+//!
+//! ```
+//! use bails::sign_in::{Checked, Credentials};
+//! use bails::{BoxFuture, EventContext, Result};
+//! # use bails::{Component, Page, PageContext};
+//! use serde::{Deserialize, Serialize};
+//!
+//! #[derive(Default, Serialize, Deserialize)]
+//! struct Visit {
+//!     user: Option<String>,
+//!     /// Who gave the right password and still owes a code, and whether they asked to stay signed in.
+//!     owes_code: Option<(String, bool)>,
+//! }
+//!
+//! fn check<'a>(sent: &'a Credentials, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, Result<Checked>> {
+//!     Box::pin(async move {
+//!         if sent.name != "ana" || sent.password != "open sesame" {
+//!             return Ok(Checked::Refused);
+//!         }
+//!         cx.session::<Visit>()?.owes_code = Some((sent.name.clone(), sent.stay));
+//!         cx.redirect::<CodePage>(())?;
+//!         Ok(Checked::Owes)
+//!     })
+//! }
+//!
+//! /// What the handler of `CodePage` does once the code is right.
+//! fn sign_in(cx: &mut EventContext<'_>) -> Result<()> {
+//!     let Some((user, stay)) = cx.session::<Visit>()?.owes_code.take() else {
+//!         return Ok(());
+//!     };
+//!     cx.session::<Visit>()?.user = Some(user.clone());
+//!     cx.renew_session_for(&user);
+//!     if stay {
+//!         cx.stay_signed_in(&user);
+//!     }
+//!     if !cx.continue_to_destination() {
+//!         cx.redirect_home()?;
+//!     }
+//!     Ok(())
+//! }
+//! # struct CodePage;
+//! # impl Page for CodePage {
+//! #     type Params = ();
+//! #     type State = ();
+//! #     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<()> { Ok(()) }
+//! #     fn build(_state: &()) -> Box<dyn Component<()>> { unimplemented!() }
+//! # }
+//! ```
+//!
+//! The page of the step limits its attempts itself, with a [`SignInLimit`] of its own: the panel's counts passwords.
+//!
 //! Both work without JavaScript. Their texts are the application's texts `bails-sign-in-…`, `bails-sign-out` and
 //! `bails-signed-out-…`, in the page's language, or else Bails' own, in English, German, Spanish or French.
 
@@ -167,18 +223,43 @@ pub struct Credentials {
     pub name: String,
     /// The password, as it was typed.
     pub password: String,
+    /// Whether the user asked to stay signed in, for the page of a second step ([`Checked::Owes`]), which then calls
+    /// [`stay_signed_in`](EventContext::stay_signed_in); the panel does it by itself otherwise. Never without
+    /// [`SignInPanel::stay_signed_in`].
+    pub stay: bool,
 }
 
 impl fmt::Debug for Credentials {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Credentials")
             .field("name", &self.name)
+            .field("stay", &self.stay)
             .finish_non_exhaustive()
     }
 }
 
+/// What the check of a [`SignInPanel`] found. A check without a second step gives an `Option<String>` in its place:
+/// `Some` is [`SignedIn`](Self::SignedIn), `None` is [`Refused`](Self::Refused).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Checked {
+    /// The user is unknown, or the password is wrong. The session is as it was.
+    Refused,
+    /// The user is signed in, with the application's id of them.
+    SignedIn(String),
+    /// The password is right, and something is still owed (#1873), as a code: the check sent the browser to the page
+    /// that asks for it, as with [`redirect`](EventContext::redirect), and nobody is signed in yet. The session gets a
+    /// new id, named for nobody, and keeps the page the browser asked for. See [the module](self#a-second-step).
+    Owes,
+}
+
+impl From<Option<String>> for Checked {
+    fn from(user: Option<String>) -> Self {
+        user.map_or(Self::Refused, Self::SignedIn)
+    }
+}
+
 type CheckFn =
-    dyn for<'a> Fn(&'a Credentials, &'a mut EventContext<'_>) -> BoxFuture<'a, Result<Option<String>>> + Send + Sync;
+    dyn for<'a> Fn(&'a Credentials, &'a mut EventContext<'_>) -> BoxFuture<'a, Result<Checked>> + Send + Sync;
 
 /// What the panel's handler needs.
 #[derive(Clone)]
@@ -194,7 +275,7 @@ struct Way {
 /// Its check is given the [`Credentials`]. It puts the user into the session and gives the application's id of them, or
 /// `None`, with the session as it was, when the user is unknown or the password is wrong: the panel says the same for
 /// both. The answer to an unknown user should take as long too, so the check verifies the password against some hash
-/// even then. An error of the check fails the event.
+/// even then. An error of the check fails the event. A check that asks for more than a password gives a [`Checked`].
 ///
 /// Once signed in, the session is renewed for the user
 /// ([`renew_session_for`](EventContext::renew_session_for)), and the browser goes on to the page it asked for
@@ -212,15 +293,19 @@ where
     L: Lens<S, Target = SignInState> + 'static,
 {
     /// A panel of the state `lens` points at, which signs in whom `check` lets in.
-    pub fn new(
+    pub fn new<A: Into<Checked> + 'static>(
         lens: L,
-        check: impl for<'a> Fn(&'a Credentials, &'a mut EventContext<'_>) -> BoxFuture<'a, Result<Option<String>>>
+        check: impl for<'a> Fn(&'a Credentials, &'a mut EventContext<'_>) -> BoxFuture<'a, Result<A>>
         + Send
         + Sync
         + 'static,
     ) -> Self {
+        let check = Arc::new(check);
         let way = Way {
-            check: Arc::new(check),
+            check: Arc::new(move |sent, cx| {
+                let check = Arc::clone(&check);
+                Box::pin(async move { check(sent, cx).await.map(Into::into) })
+            }),
             limit: None,
             stays: false,
         };
@@ -291,6 +376,7 @@ impl Way {
         let sent = Credentials {
             name: state.name.clone(),
             password: std::mem::take(&mut state.password),
+            stay: self.stays && state.stay,
         };
         let attempt = match &self.limit {
             Some(limit) => match limit.begin(cx.counted_address(), &sent.name) {
@@ -302,8 +388,8 @@ impl Way {
             },
             None => None,
         };
-        let user = match (self.check)(&sent, cx).await {
-            Ok(user) => user,
+        let checked = match (self.check)(&sent, cx).await {
+            Ok(checked) => checked,
             Err(error) => {
                 if let Some(attempt) = attempt {
                     attempt.unchecked();
@@ -311,20 +397,29 @@ impl Way {
                 return Err(error);
             }
         };
-        let Some(user) = user else {
-            cx.error(text("bails-sign-in-refused"));
-            return Ok(());
+        let user = match checked {
+            Checked::Refused => {
+                cx.error(text("bails-sign-in-refused"));
+                return Ok(());
+            }
+            Checked::SignedIn(user) => Some(user),
+            Checked::Owes => None,
         };
         if let Some(attempt) = attempt {
             attempt.succeeded();
         }
+        *state = SignInState::default();
+        let Some(user) = user else {
+            cx.renew_session();
+            cx.forget_sign_in();
+            return Ok(());
+        };
         cx.renew_session_for(&user);
-        if self.stays && state.stay {
+        if sent.stay {
             cx.stay_signed_in(&user);
         } else {
             cx.forget_sign_in();
         }
-        *state = SignInState::default();
         if !cx.continue_to_destination() {
             cx.redirect_home()?;
         }
@@ -603,6 +698,7 @@ mod tests {
         let sent = Credentials {
             name: state.name,
             password: state.password,
+            stay: state.stay,
         };
         assert!(!format!("{sent:?}").contains("sesame"));
     }

@@ -13,6 +13,7 @@ use tower_service::Service;
 
 use super::*;
 use crate::app::live_reload::LOOKING_AGAIN;
+use crate::asset::Asset;
 use crate::{App, Children, Component, Label, Page, PageContext, Template};
 
 /// A crate's directory of its own for one test, removed after it.
@@ -916,5 +917,40 @@ fn a_head_asset_the_build_did_not_compile_is_an_error() {
         error,
         "home.html asks for the asset `new.css` in its head, which it did not when the application was built; rebuild \
          the application to use it"
+    );
+}
+
+/// A picture, as a template named it when the application was built.
+pub(crate) static LOGO: Asset = Asset::__in_package("", "bails/logo.svg", "image/svg+xml", b"<svg/>", Some(&LOGO_FILE));
+static LOGO_FILE: crate::asset::__private::File = crate::asset::__private::File::new(
+    concat!(env!("CARGO_MANIFEST_DIR"), "/tests/templates/body_assets/img/logo.svg"),
+    env!("CARGO_MANIFEST_DIR"),
+);
+
+#[cfg(unix)]
+#[test]
+fn a_file_of_the_markup_is_the_compiled_asset_and_a_new_one_needs_a_rebuild() {
+    let dir = Crate::new();
+    std::os::unix::fs::symlink(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/templates/body_assets/img/logo.svg"),
+        dir.dir.join("logo.svg"),
+    )
+    .unwrap();
+    dir.write("new.svg", "<svg/>");
+    dir.write("home.html", "<p>x</p>");
+    let (source, _) = dir.template("home.html", &["home.html"], &[]);
+
+    dir.write("home.html", "<p><img bails:asset=\"logo.svg\"></p>");
+    let roots = checked(source, 0, Duration::ZERO).unwrap();
+    assert!(
+        format!("{roots:?}").contains("bails/logo.svg"),
+        "the compiled asset: {roots:?}"
+    );
+
+    dir.write("home.html", "<p><img  bails:asset=\"new.svg\"></p>");
+    let error = checked(source, 0, Duration::ZERO).unwrap_err();
+    assert!(
+        error.contains("home.html names the file `new.svg`, which it did not when the application was built"),
+        "{error}"
     );
 }
