@@ -123,6 +123,20 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - `sign_in::AttemptLimit` limits the attempts at anything a form does, such as sending an email (#1874): each one counts,
   by a key and by the client's address, with a number for each. `EventContext::counted_address` is that address, and
   `sign_in::too_many_attempts()` the text of the refusal, in four languages.
+- An Ajax update or insert of a component inside an `<svg>` or a `<math>` is read as SVG or MathML, and as HTML inside a
+  `<foreignObject>` (#1812): a circle or a row of shapes vanished at its first update, without an error.
+- A style sheet of `asset!` or `bails:asset` brings the files it names with relative URLs, its pictures, its fonts and
+  the sheets it imports (#1813): each is compiled in and served, and the sheet has its URL with its hash. They were not
+  found. To do: a file such a sheet names that is not there does not compile any more; put it next to the sheet, write
+  its URL from the root, or make the sheet with `Asset::new`, which serves it as it is given.
+- A template names a picture next to it in its markup alone, `<img alt="Shop" bails:asset="logo.png">` (#1814), and so a
+  `<source>`, a `<video>`, its poster with `bails:asset-poster`, an `<audio>`, a `<track>`, an `<a>` to a file such as a
+  PDF, a `<link rel="icon">` and a `<link rel="preload">`: the file is compiled in and served with its hash, in the form
+  of the page's language and style. `bails-convert` writes it for the files in a `<wicket:link>`. `asset!` knows more
+  extensions, as those of sound, video and PDF.
+- `bails:srcset` on an `<img>` or a `<source>`, and `bails:imagesrcset` on a `<link rel="preload" as="image">`, put the
+  application's base path before each path of the list, as `bails:src` does before its one (#1815). A list a browser
+  would not read whole does not compile.
 - `bails::format` writes a moment in a time zone, `DateTime::in_zone(moment, &zone)`, and `Arg::in_zone` gives it to a
   text; and a month with its year, `Month`: «December 2026», «diciembre de 2026» (#1872).
 

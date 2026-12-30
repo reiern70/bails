@@ -207,7 +207,9 @@ belong on hosts of their own.
 A proxy that removes the base path before it passes the request on, which Wicket's relative URLs allow, is told with
 `AppBuilder::base_path_stripped(true)` (#330). A path within the application written by hand in a template is
 `bails:href="/favicon.svg"`, and `bails:src`, `bails:action`, `bails:formaction` and `bails:poster` alike: the base
-path goes in front of it, as Wicket resolves its markup's relative URLs. In code it is `RenderContext::url_of_path`,
+path goes in front of it, as Wicket resolves its markup's relative URLs. It goes in front of each path of a list too,
+`bails:srcset="/cover.jpg 1x, /cover-2x.jpg 2x"` on an `<img>` or a `<source>` and `bails:imagesrcset` on a
+`<link rel="preload" as="image">` (#1815); a plain `srcset` stays as it is written, as a plain `src` does. In code it is `RenderContext::url_of_path`,
 and a head item's is `HeadItem::in_app` (#331).
 
 ## Development mode
@@ -1628,6 +1630,20 @@ static NAMED: Asset = Asset::new("shop/cart.css", "text/css; charset=utf-8", b".
 
 From the documentation of [`crates/bails/src/asset/mod.rs`](../crates/bails/src/asset/mod.rs).
 
+A style sheet of `asset!`, or of a template's `bails:asset`, names its pictures and fonts relative to itself, and the
+sheets it imports, as in Wicket's package with `CssUrlReplacer` (#1813):
+
+```css
+@import "base.css";
+
+.cart {
+    background: url(img/cart.svg);
+}
+```
+
+Naming the sheet brings the files: they are compiled in, and the sheet is served with the hash of each in its URL, so a
+changed picture is fetched again. A file that is not there does not compile. `Asset::new` serves a sheet as it is given.
+
 The hash in the URL is Wicket's `FilenameWithVersionResourceCachingStrategy` with a content hash, always on: in
 production it is the compiled content's, and the answer is kept for a year; in development, an asset of `asset!` is
 read again when its file changes, and its URL has the hash of the file as it is now (see
@@ -1671,6 +1687,12 @@ source. See [`crates/bails/src/asset/mod.rs`](../crates/bails/src/asset/mod.rs),
 development reads again (#255, see [Layouts](layouts.md)). Inline items, as `OnDomReadyHeaderItem` and
 `JavaScriptHeaderItem.forScript`, have no equivalent, as the server sends no code: a script module registers its
 functions, and `Bails.onNodeAdded` starts what an Ajax answer brings.
+
+A picture in a `<wicket:link>` is `<img alt="Shop" bails:asset="logo.png">` (#1814): the file next to the template, or in
+a folder below it, compiled in and served like those of the head, its URL with a hash and under the base path. It goes on
+an `<img>`, a `<source>`, a `<video>`, whose poster is a `bails:asset-poster`, an `<audio>`, a `<track>` and an `<a>` to a
+file such as a PDF, and on a `<link rel="icon">` or a `<link rel="preload">`. A file that is not there does not compile.
+`logo.es.png` next to it is the picture of the pages in Spanish, as a template has its forms.
 
 A style sheet the visitor chooses, such as a theme, gets a name, `HeadItem::style(url).named("theme")`: an Ajax answer
 that brings another one of that name replaces the page's once it has loaded, and one that brings a `<meta>` the page has

@@ -256,6 +256,7 @@ command's [README](../crates/bails-convert/README.md) says the rest. What it doe
 | `wicket:message="title:search.title"` | `bails:message-title="search-title"` |
 | `wicket:for="name"` | `bails:for="name"` |
 | `<wicket:link><a href="OrdersPage.html">` | `<a bails:page="orders">`, or a plain URL while the page is Wicket's |
+| `<wicket:link><img src="logo.png">` | `<img bails:asset="logo.png">`, with the file next to the template |
 | `<script>` with code, `onclick="…"` | A script file of its own: a Bails page runs [no inline script](for-wicket-developers.md#security-headers) |
 
 ## Texts

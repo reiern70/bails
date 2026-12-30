@@ -1,0 +1,12 @@
+@import "base.css" screen;
+
+@font-face {
+    font-family: Paint;
+    src: url(fonts/paint.woff2) format("woff2"), url("https://example.com/paint.woff");
+}
+
+.paint {
+    background: url("../icon.svg?v=1#shape");
+    mask: url(#mask);
+    cursor: url(data:image/png;base64,AAAA), pointer;
+}

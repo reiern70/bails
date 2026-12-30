@@ -1,9 +1,10 @@
 //! The reader of Bails' HTML templates (#2): a small, strict HTML parser ([`html`]), the reading of a template's
 //! `bails:id`s, `<bails:message>`s and `bails:message-…` attributes (#242), layout, heads, fragments and enclosures
 //! ([`template`]), and the merging of a template with the layouts it extends ([`layouts`], #36), and the paths and
-//! content types of assets' files ([`assets`], #255).
+//! content types of assets' files ([`assets`], #255), and the URLs of style sheets ([`css`]).
 
 pub mod assets;
+pub mod css;
 pub mod forms;
 pub mod html;
 pub mod layouts;
