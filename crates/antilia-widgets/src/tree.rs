@@ -36,7 +36,7 @@
 //! keys of a WAI-ARIA tree: Up, Down, Right, Left, Home, End, Enter and Space.
 //!
 //! In a tree with [`on_move`](Tree::on_move) the user drags a node onto a branch (#1859): the tree sends
-//! [`DROP_EVENT`] with the key of the one in [`ID_FIELD`](crate::drag::ID_FIELD) and of the other in [`ONTO_FIELD`].
+//! [`DROP_EVENT`] with the key of the one in [`ID_FIELD`] and of the other in [`ONTO_FIELD`].
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
