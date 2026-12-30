@@ -33,12 +33,35 @@ impl Read {
             let (line, column) = html::line_column(&source, error.offset);
             format!("{label}:{line}:{column}: {}", error.message)
         })?;
-        Ok(Self {
+        let mut read = Self {
             file,
             label,
             source,
             template,
             settings,
+        };
+        read.find_assets()?;
+        Ok(read)
+    }
+
+    /// Finds the files the markup names with `bails:asset` (#1814), next to the template.
+    fn find_assets(&mut self) -> Result<(), String> {
+        let folder = self.file.parent().unwrap_or(Path::new("")).to_owned();
+        let missing = self.template.visit_paths(&mut |attribute| {
+            let Some(asset) = &mut attribute.asset else {
+                return Ok(());
+            };
+            asset.file = folder.join(&attribute.path);
+            match asset.file.is_file() {
+                true => Ok(()),
+                false => Err((asset.offset, asset.file.clone())),
+            }
+        });
+        missing.map_err(|(offset, file)| {
+            self.error(
+                offset,
+                format_args!("cannot find the asset; looked for {}", file.display()),
+            )
         })
     }
 

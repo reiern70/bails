@@ -6,7 +6,9 @@
 <link rel="stylesheet" bails:href="/site.css">
 <script type="module" bails:src="/site.js"></script>
 <link rel="icon" bails:href="/favicon.svg">
+<link rel="preload" as="image" bails:imagesrcset="/a.png 1x, /a2.png 2x">
 </bails:head>
+<img alt="" src="/plain.png" srcset="/plain.png 1x"><img alt="" bails:srcset="/a.png?b&amp;c 480w, /a2.png 960w">
 <a bails:href="/files?a=1&amp;b=2">Files</a> <a href="/elsewhere">Elsewhere</a>
 <a bails:id="manual" bails:href="/manual.pdf">Manual</a>
 <a bails:enclosure="note" bails:href="/terms"><span bails:id="note">Terms</span></a>

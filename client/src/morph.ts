@@ -37,19 +37,29 @@ const BODY_START = /^\s*<body[\s/>]/i;
 
 /**
  * The element an update's HTML describes: the one at its top with the id, or else the first. A <body>, which the
- * parser drops from a template, is read as the body of a document of its own, with its attributes.
+ * parser drops from a template, is read as the body of a document of its own, with its attributes. Inside an SVG or a
+ * MathML element it is read as what stands there, HTML again inside a <foreignObject> (#1812).
  *
  * @param html the element's outer HTML
  * @param id its markup id
  * @param document the page, whose parser reads it
+ * @param parent the element of the page it goes into
  */
-export function parse(html: string, id: string, document: Document): Element | null {
+export function parse(html: string, id: string, document: Document, parent: Element | null = null): Element | null {
 	if (BODY_START.test(html)) {
 		return parsePage(html, document).body;
 	}
 	const template = document.createElement('template');
-	template.innerHTML = trustedHtml(document, html);
-	const elements = Array.from(template.content.children);
+	let root: ParentNode = template.content;
+	if (parent === null || parent.namespaceURI === HTML_NAMESPACE) {
+		template.innerHTML = trustedHtml(document, html);
+	} else {
+		// A copy in the template's document, which runs and loads nothing.
+		const context = template.content.ownerDocument.importNode(parent, false);
+		context.innerHTML = trustedHtml(document, html);
+		root = context;
+	}
+	const elements = Array.from(root.children);
 	return elements.find((element) => element.id === id) ?? elements[0] ?? null;
 }
 
