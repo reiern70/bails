@@ -2220,6 +2220,20 @@ drives the page as a browser without JavaScript does: it follows `href`s and pos
 test passes without JavaScript only when a real browser would. A form's `select` and `select_many` check the boxes of
 a `RadioChoice` or a `CheckBoxMultipleChoice` too, and its `validate()` sends what was filled to a validating form's
 check, as typing does. `tester.connect()` and `tester.receive()` test pushes.
+
+The content of a lazy panel comes when the test loads it, as with Wicket's `AjaxLazyLoadPanelTester` (#1816), and is a
+part of the page then, for every assertion and step:
+
+```rust,ignore
+tester.start::<ReportPage>(()).await;
+tester.assert_not_loaded("report");
+tester.load_lazy("report").await.assert_text("report:total", "7 entries");
+```
+
+`load_all_lazy()` loads those of the whole page, the panels inside a loaded one too. A panel with `ready_when` that is
+not ready fails `load_lazy`; `load_lazy_if_ready` says whether it was, and `load_lazy_within("report", bound)` asks again
+at the panel's interval until it is, for `bound` at most. What `on_content_loaded` does is applied to the page too.
+
 The JavaScript client itself is tested in a real Chrome, against the examples (`bails-browser-tests`).
 
 ## Push and WebSockets

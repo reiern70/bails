@@ -245,7 +245,7 @@ use crate::lifecycle::{
     PageListener, RequestListener, Resolved, SessionListener, Tracked, Unmatched, UrlListener,
 };
 use crate::listener::AjaxRequestListener;
-use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
+use crate::push::{MemoryPushBus, PUSH_PATH, Push, PushBus, Pushed, Pusher};
 use crate::request_body;
 use crate::session::{
     Answered, RequestSession, SESSION_FORMAT, SESSION_PATH, SessionCell, SessionCookies, SessionType, SessionTypes,
@@ -1901,10 +1901,12 @@ impl AppBuilder {
         self
     }
 
-    /// How long a page whose connection broke, or was closed, may take to connect again before the
+    /// How long a page whose connection broke may take to connect again before the
     /// [connection listeners](Self::connection_listener) hear that it left (#1596), 15 seconds by default: a page that
-    /// reloads or changes its topics, or whose network fails for a moment, is not told gone. The client tries again
-    /// after about a second, and waits longer after each failure. With zero, every break is told at once.
+    /// changes its topics, or whose network fails for a moment, is not told gone. The client tries again after about a
+    /// second, and waits longer after each failure. A page the browser left says so as it goes (#1881), and has 2
+    /// seconds, or this time when it is shorter, so one that reloads is not told gone either. With zero, every break is
+    /// told at once.
     pub fn push_grace(mut self, grace: Duration) -> Self {
         self.push.grace = grace;
         self
@@ -4438,9 +4440,9 @@ impl Inner {
     }
 
     /// Sends what a handler pushed, once its event is handled (#13).
-    pub(crate) fn push_all(&self, pushes: Vec<(Audience, Push)>) {
-        for (to, push) in pushes {
-            self.pusher.send(to, push);
+    pub(crate) fn push_all(&self, pushes: Vec<Pushed>) {
+        for pushed in pushes {
+            self.pusher.publish(pushed);
         }
     }
 

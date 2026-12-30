@@ -30,5 +30,9 @@ tower-service.workspace = true
 # The store suite (#15) waits for states to expire with Tokio's timer.
 tokio = { workspace = true, features = ["time"] }
 
+[dev-dependencies]
+# Tests of what waits pause Tokio's clock (#1816).
+tokio = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

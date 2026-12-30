@@ -12,6 +12,10 @@ use crate::clock::Instant;
 use crate::lifecycle::{ConnectionEnd, ConnectionListener, Named, PageConnection};
 use crate::push::{PageKey, Topic};
 
+/// How long a page the browser said it left may take to connect again (#1881), at most the application's grace: a reload
+/// takes that long, and the page a user goes to next should not count beside it for longer.
+const LEFT_GRACE: Duration = Duration::from_secs(2);
+
 /// The most pages waited for at once: past it, the one that has waited longest is told gone before its time.
 const MAX_AWAY: usize = 10_000;
 
@@ -30,8 +34,8 @@ pub(crate) struct Connections {
 #[derive(Default)]
 struct State {
     pages: HashMap<PageKey, Connected>,
-    /// The pages whose last connection broke, the longest gone first; one that came back since, or left again, stays
-    /// until its time, and is known by its number.
+    /// The pages whose last connection broke, the first whose time is up first; one that came back since, or left again,
+    /// stays until its time, and is known by its number.
     away: VecDeque<Away>,
     /// The number of the last page that went away.
     departures: u64,
@@ -40,7 +44,7 @@ struct State {
     /// Whether a caller tells the listeners now: it also tells what is added meanwhile.
     telling: bool,
     stopped: bool,
-    /// What waits for the next page to go away.
+    /// What waits for the next page to go away, or for its time.
     waker: Option<Waker>,
 }
 
@@ -51,6 +55,8 @@ struct Connected {
     ids: Vec<u64>,
     /// The number it went away with, while it has no connection.
     away: Option<u64>,
+    /// Whether the browser said it left the page (#1881), and its connection is not closed yet.
+    leaving: bool,
 }
 
 struct Away {
@@ -84,6 +90,13 @@ impl Connections {
         !self.listeners.is_empty()
     }
 
+    /// Gives `about`, a new connection of a page heard already, the time the page first connected at.
+    pub(crate) fn keep_since(&self, about: &mut PageConnection) {
+        if let Some(connected) = self.lock().pages.get(about.page_key()) {
+            about.keep_since(&connected.about);
+        }
+    }
+
     /// The hub took the connection `id`, of the page `about`.
     pub(crate) fn opened(&self, id: u64, about: &PageConnection) {
         if !self.heard() {
@@ -100,6 +113,7 @@ impl Connections {
                     about: about.clone(),
                     ids: vec![id],
                     away: None,
+                    leaving: false,
                 });
                 state.untold.push_back(Change::Opened(about.clone()));
             }
@@ -107,6 +121,7 @@ impl Connections {
                 let page = page.get_mut();
                 page.ids.push(id);
                 page.away = None;
+                page.leaving = false;
                 let before = std::mem::replace(&mut page.about, about.clone());
                 if before.topics() != about.topics() {
                     let change = Change::Topics(about.clone(), before.shared_topics());
@@ -139,18 +154,29 @@ impl Connections {
             state.end(page, end);
             return;
         }
-        state.departures += 1;
-        connected.away = Some(state.departures);
-        state.away.push_back(Away {
-            departure: state.departures,
-            until: Instant::now() + self.grace,
-            page: page.clone(),
-        });
-        if state.away.len() > MAX_AWAY {
-            state.end_first();
+        let left = std::mem::take(&mut connected.leaving);
+        state.go_away(page, if left { self.grace.min(LEFT_GRACE) } else { self.grace });
+    }
+
+    /// Whether the pages are asked to say when they are left (#1881): where a listener hears it sooner for it.
+    pub(crate) fn asks_to_leave(&self) -> bool {
+        self.heard() && self.grace > LEFT_GRACE
+    }
+
+    /// The browser said that it left `page` (#1881), before or after the server found its connection closed: it has less
+    /// time to come back, as by a reload.
+    pub(crate) fn left(&self, page: &PageKey) {
+        if !self.asks_to_leave() {
+            return;
         }
-        if let Some(waker) = state.waker.take() {
-            waker.wake();
+        let mut state = self.lock();
+        let Some(connected) = state.pages.get_mut(page) else {
+            return;
+        };
+        if connected.ids.is_empty() {
+            state.go_away(page, LEFT_GRACE);
+        } else {
+            connected.leaving = true;
         }
     }
 
@@ -175,11 +201,11 @@ impl Connections {
         ended
     }
 
-    /// When the time of the page that has been away longest is up; with none, `waker` is woken once one goes away.
+    /// When the first time of a page that is away is up; `waker` is woken once one goes away whose time is up sooner.
     pub(crate) fn next_due(&self, waker: &Waker) -> Option<Instant> {
         let mut state = self.lock();
         let next = state.away.front().map(|away| away.until);
-        state.waker = next.is_none().then(|| waker.clone());
+        state.waker = Some(waker.clone());
         next
     }
 
@@ -236,13 +262,38 @@ impl Drop for Connections {
 }
 
 impl State {
+    /// `page` has no connection: it ends unless it comes back within `grace`.
+    fn go_away(&mut self, page: &PageKey, grace: Duration) {
+        let Some(connected) = self.pages.get_mut(page) else {
+            return;
+        };
+        self.departures += 1;
+        connected.away = Some(self.departures);
+        let until = Instant::now() + grace;
+        let place = self.away.partition_point(|away| away.until <= until);
+        let away = Away {
+            departure: self.departures,
+            until,
+            page: page.clone(),
+        };
+        self.away.insert(place, away);
+        if self.away.len() > MAX_AWAY {
+            self.end_first();
+        }
+        if place == 0
+            && let Some(waker) = self.waker.take()
+        {
+            waker.wake();
+        }
+    }
+
     fn end(&mut self, page: &PageKey, end: ConnectionEnd) {
         if let Some(connected) = self.pages.remove(page) {
             self.untold.push_back(Change::Ended(connected.about, end));
         }
     }
 
-    /// Ends the page that has been away longest; `false` when it came back since.
+    /// Ends the page whose time is up first; `false` when it came back since.
     fn end_first(&mut self) -> bool {
         let Some(away) = self.away.pop_front() else {
             return false;

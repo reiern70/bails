@@ -26,7 +26,7 @@ use crate::event::{ByHandle, Requested};
 use crate::form::{Feedback, Message};
 use crate::hooks::Kept;
 use crate::lifecycle::EventInfo;
-use crate::push::{Audience, Push, Topic};
+use crate::push::{Pushed, Topic};
 use crate::state::try_random_bytes;
 use crate::{
     Body, ComponentPath, DataPage, Error, ErrorKind, Event, InstanceId, Loaded, Mode, PageContext, Result, SessionKey,
@@ -379,7 +379,7 @@ pub(super) struct Handled<P: DataPage> {
     pub(super) made_calls: Vec<Call>,
     /// The calls the handler made.
     pub(super) kept_calls: Vec<Call>,
-    pub(super) pushes: Vec<(Audience, Push)>,
+    pub(super) pushes: Vec<Pushed>,
     /// The download the handler ordered.
     pub(super) download: Option<Ordered>,
     pub(super) compression: Option<crate::Compression>,

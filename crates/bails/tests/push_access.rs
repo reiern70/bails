@@ -1,6 +1,6 @@
 //! The access rule asks about a page's connection for pushes (#297): as it opens, as it opens again, and at a check each
-//! heartbeat interval, whatever was pushed meanwhile; a refusal is the `403` of a forged token as it opens, and a push
-//! that reloads the page and ends the connection later. `Pusher::end_session` closes a session's connections at once,
+//! heartbeat interval, whatever was pushed meanwhile; a refusal is a push that reloads the page and ends the
+//! connection, which opens for it alone when it is refused at once, so that the browser logs no error (#1882). `Pusher::end_session` closes a session's connections at once,
 //! and they open again, asked anew.
 
 use std::any::type_name;
@@ -351,6 +351,30 @@ async fn open(app: &App, query: &str, headers: &[(&str, &str)]) -> (StatusCode, 
     (parts.status, parts.headers, bytes)
 }
 
+/// Asserts that `app` refuses a connection with `query` and `headers` for its access: it opens, says so, and ends.
+async fn assert_refused(app: &App, query: &str, headers: &[(&str, &str)], why: &str) {
+    let mut request = Request::builder()
+        .uri(format!("{PUSH_PATH}?{query}"))
+        .header(HOST, "bails.test");
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = app.clone().call(request.body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{why}");
+    let body = tokio::time::timeout(Duration::from_secs(5), response.into_body().collect());
+    let body = body.await.unwrap_or_else(|_| panic!("{why}: it did not end")).unwrap();
+    let text = String::from_utf8(body.to_bytes().to_vec()).unwrap();
+    let data = text
+        .strip_prefix(":\n\ndata: ")
+        .unwrap_or_else(|| panic!("{why}: {text}"));
+    assert_eq!(serde_json::from_str::<Value>(data).unwrap(), refused(), "{why}");
+}
+
+/// The push that says that a connection was refused as it opened.
+fn refused() -> Value {
+    json!({ "v": 1, "reload": true, "end": true, "refused": true })
+}
+
 /// A page of `app` opened by a new browser. With `beats`, in a test whose time is paused, its requests bring the
 /// runtime's timer, so its connections beat and are checked; a test whose time runs has none, as a check would come at
 /// a moment it cannot tell.
@@ -374,7 +398,7 @@ async fn tab(app: &App, tester: &Tester, beats: bool) -> Tester {
 }
 
 #[tokio::test]
-async fn a_connection_the_rule_refuses_is_answered_as_a_forged_token_and_disturbs_no_other() {
+async fn a_connection_the_rule_refuses_only_says_so_and_disturbs_no_other() {
     let (gate, keys) = (Gate::default(), Keys::default());
     let app = builder(&gate, &keys).push_limits(1, 100).build();
     let mut ana = opened(&app, false).await;
@@ -388,11 +412,8 @@ async fn a_connection_the_rule_refuses_is_answered_as_a_forged_token_and_disturb
     assert_eq!(refusal.0, StatusCode::FORBIDDEN);
     for (answer, why) in [(DENY, "denied"), (SIGN_IN, "sent to sign in")] {
         gate.set(answer);
-        let refused = open(&app, &query, &[("cookie", &cookie)]).await;
-        assert_eq!(
-            refused, refusal,
-            "{why}: the same bytes as a forged token, never the way to sign in"
-        );
+        // The same bytes whatever refused it, never the way to sign in.
+        assert_refused(&app, &query, &[("cookie", &cookie)], why).await;
     }
     tab.assert_no_push();
     assert!(
@@ -407,8 +428,13 @@ async fn a_connection_the_rule_refuses_is_answered_as_a_forged_token_and_disturb
 
     // The page's own access is asked first, without parameters, as the page gives none.
     ana.start::<GuardedPage>(()).await;
-    let guarded = open(&app, &self::query(&ana), &[("cookie", &cookie)]).await;
-    assert_eq!(guarded, refusal);
+    assert_refused(
+        &app,
+        &self::query(&ana),
+        &[("cookie", &cookie)],
+        "the page's own access",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -455,11 +481,7 @@ async fn a_connection_that_opens_again_is_asked_again() {
         (&query, vec![("cookie", cookie.as_str()), ("last-event-id", "x")]),
         (&last, vec![("cookie", cookie.as_str())]),
     ] {
-        assert_eq!(
-            open(&app, query, &headers).await.0,
-            StatusCode::FORBIDDEN,
-            "{headers:?}"
-        );
+        assert_refused(&app, query, &headers, &format!("{headers:?}")).await;
     }
     gate.set(ALLOW);
     assert_eq!(open(&app, &last, &[("cookie", &cookie)]).await.0, StatusCode::OK);
@@ -544,10 +566,7 @@ async fn a_session_in_the_cookie_is_the_one_the_connection_opened_with_until_end
     assert!(!ana.is_connected());
     assert!(ana.pushed().is_none(), "closed without a push");
     let (query, cookie) = (query(&ana), cookie(&tab));
-    assert_eq!(
-        open(&app, &query, &[("cookie", &cookie)]).await.0,
-        StatusCode::FORBIDDEN
-    );
+    assert_refused(&app, &query, &[("cookie", &cookie)], "with the cookie as it is now").await;
 }
 
 #[tokio::test]
@@ -579,8 +598,13 @@ async fn end_session_closes_one_session_s_connections_on_every_server_and_they_c
     gate.set(DENY);
     one.pusher().end_session(&key);
     assert!(!ana.is_connected());
-    let (status, _, _) = open(&two, &query(&ana), &[("cookie", &cookie(&ana))]).await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "asked as it opens again");
+    assert_refused(
+        &two,
+        &query(&ana),
+        &[("cookie", &cookie(&ana))],
+        "asked as it opens again",
+    )
+    .await;
     assert!(bea.is_connected());
 }
 
@@ -698,11 +722,7 @@ async fn a_connection_whose_page_is_no_longer_mounted_where_its_tokens_say_is_re
         .secret(secret)
         .build();
     for (app, why) in [(moved, "moved"), (replaced, "replaced")] {
-        assert_eq!(
-            open(&app, &query, &[("cookie", &cookie)]).await.0,
-            StatusCode::FORBIDDEN,
-            "{why}"
-        );
+        assert_refused(&app, &query, &[("cookie", &cookie)], why).await;
     }
 }
 
@@ -747,11 +767,11 @@ async fn a_socket_is_asked_as_it_opens_and_at_each_check() {
     let ana = opened(&app, true).await;
 
     gate.set(DENY);
-    assert_eq!(
-        upgrade(&app, &ana).await.err(),
-        Some(StatusCode::FORBIDDEN),
-        "before the upgrade"
-    );
+    let mut socket = upgrade(&app, &ana).await.expect("it opens to say so");
+    let wait = Duration::from_secs(1);
+    assert_eq!(text(&mut socket, wait).await.unwrap()["v"], 1);
+    assert_eq!(text(&mut socket, wait).await, Some(json!({ "push": refused() })));
+    assert_eq!(text(&mut socket, wait).await, None, "and closes");
     gate.set(ALLOW);
     let mut socket = upgrade(&app, &ana).await.expect("allowed");
     assert_eq!(text(&mut socket, Duration::from_secs(1)).await.unwrap()["v"], 1);
@@ -954,10 +974,9 @@ async fn a_connection_is_asked_with_the_parameters_its_page_gave_for_its_state_n
     ana.click("demote").await;
     let closed = tokens(&ana);
     assert_ne!(closed, opened, "the tokens of the new version's parameters");
-    let refusal = open(&app, &tokens_query(&closed), &[("cookie", &cookie)]).await;
-    assert_eq!(refusal.0, StatusCode::FORBIDDEN);
+    assert_refused(&app, &tokens_query(&closed), &[("cookie", &cookie)], "the closed shelf").await;
     let both: Vec<String> = opened.iter().chain(&closed).cloned().collect();
-    assert_eq!(open(&app, &tokens_query(&both), &[("cookie", &cookie)]).await, refusal);
+    assert_refused(&app, &tokens_query(&both), &[("cookie", &cookie)], "both shelves").await;
     let closed_shelf = Shelf {
         id,
         tab: Some("closed".to_owned()),

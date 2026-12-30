@@ -195,6 +195,17 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   mouse for it, so give another way too.
 - `EventContext::focus_path` finds a row of a `ListView` by its path, as `board:rows:7` (#1856); its element needs a
   `tabindex` to take the focus.
+- `bails-test`: the tester loads the content of a lazy panel into its page (#1816), as Wicket's
+  `AjaxLazyLoadPanelTester`: `load_lazy`, or `load_all_lazy` for all those of the page, `load_lazy_if_ready` and
+  `load_lazy_within` for a panel with `ready_when`, and `assert_not_loaded`.
+- `focus` and `focus_path` give the focus to the control of a widget that draws around one, a `Dropdown`, a `DatePicker`,
+  an `Autocomplete` or a `Chips` (#1843): the element around it takes none, so it stayed where it was. In `bails-test`,
+  `assert_focus`, `assert_attribute` and `assert_required` find that control too. To do: `assert_no_attribute` fails now
+  for an attribute the control has.
+- `App::sweep_connections_after` tells the connection listeners of the pages that broke off as if that much time had
+  passed (#1883), so a test of an application built elsewhere need not wait for its `push_grace`.
+- `bails-test`: what `fire_with` sends of a field, as its `on_update` takes it, stays in the tester's page (#1891), as
+  in a browser: the form filled next sends it, where a test had to fill it in twice.
 - The check of a `SignInPanel` can answer that the password is right and something is still owed (#1873), as a code, a new
   password or terms to accept: it redirects to the page of that step and gives `Checked::Owes`, and nobody is signed in
   until that page does it. `Credentials::stay` tells that page whether the user asked to stay signed in. To do: nothing,
@@ -207,6 +218,21 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   with its pages' states, and its open pages load again at once, on every server. A handler has the application from
   `current::request()`'s `app()`. `AccessContext::session_key` and `current::request()`'s `session_key` give the key too.
   To do, for a `SessionStore` of your own: write its `find`, without which `end_session` answers an error.
+- `EventContext::push_to_others` pushes to the pages of a topic but the one whose handler it is (#1879), and
+  `Pusher::send_but` leaves out the page of a key. That page is sent nothing, so it neither fires its event nor loads its
+  data for it.
+- `on_topic` gives its component's element an id, as `with_markup_id` does (#1877): its handler can render it again with
+  `cx.add_self()`, which failed at the first push without it.
+- `on_topic_async` takes a handler that waits, as one that asks the database (#1878). In development, a handler of the
+  event `push` on a component that subscribes to topics logs a warning, as it never runs.
+- A `PageConnection` tells who it is, where and since when (#1880): `session_data::<S>()`, what the session kept as the page
+  connected; `params::<P>()`, the page's parameters, so which room `/room/{id}` is; `client_address()`; and `since()`.
+- A page the browser left for another, or closed, is told gone to a `ConnectionListener` within some 2 seconds (#1881), no
+  longer after the `push_grace`, which stays for a connection that broke: the page says that it goes. A user who clicks
+  through three pages is no longer on all three. The client asks nothing more where no listener hears the connections.
+- A page whose connection for pushes the access rule refuses, as after `Pusher::end_session`, goes to sign in without an
+  error in the browser's console (#1882): the connection opens, says so and ends, where it was answered `403`. To do:
+  nothing, unless a test or a script reads that `403`.
 
 ## 0.2.0 (2026-12-26)
 
