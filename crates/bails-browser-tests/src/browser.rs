@@ -654,6 +654,16 @@ impl Tab {
         at(MOVES)
     }
 
+    /// Moves the mouse to `point` with its left button held, after [`drag_and_hold`](Self::drag_and_hold): the browser
+    /// loses the moves made while its own drag and drop starts.
+    ///
+    /// # Panics
+    ///
+    /// When the browser refuses the event.
+    pub async fn hold_at(&self, point: Point) {
+        self.left_button(DispatchMouseEventType::MouseMoved, point, 1).await;
+    }
+
     /// Releases the mouse's left button at `point`, where a drag holds it.
     ///
     /// # Panics

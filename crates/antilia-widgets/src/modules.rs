@@ -84,6 +84,13 @@ pub(crate) static DIALOG_JS: Asset = Asset::new(
     include_bytes!("../modules/dialog.js"),
 );
 
+/// `modules/drag.js`: what the user drags, and the places it is dropped on.
+pub(crate) static DRAG_JS: Asset = Asset::new(
+    "widgets/modules/drag.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/drag.js"),
+);
+
 /// `modules/dropdown.js`: the drop-downs' lists, opened, placed, filtered and closed, their keys, and the choice written
 /// into their `<select>`s.
 /// `modules/file-picker.js`: the file pickers' files chosen, dropped, listed, taken out and checked against their
@@ -257,6 +264,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &DATE_PICKER_JS,
     &DESKTOP_JS,
     &DIALOG_JS,
+    &DRAG_JS,
     &DROPDOWN_JS,
     &FILE_PICKER_JS,
     &INFINITE_LIST_JS,
