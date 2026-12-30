@@ -57,7 +57,7 @@ use bails::hooks::{HookContext, KeptRow, Presence, RowHooks, RowPresence};
 use bails::markup::Node;
 use bails::path::find_each;
 use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic, TopicOf};
-use bails::table::last_page;
+use bails::table::{TagAttributes, last_page};
 use bails::{
     Announcement, Answer, Args, BoxFuture, Child, Component, ComponentPath, Download, EachChild, Error, ErrorKind,
     Event, EventContext, Head, HtmlWriter, Keyed, Lens, Markup, Mode, Model, NamedRef, PageContext, Params, Reach,
@@ -251,6 +251,9 @@ type Actions<S, R> = Vec<(Cow<'static, str>, Box<ActionHandler<S, R>>)>;
 
 /// What [`AntiliaTable::on_not_found_action`] runs.
 type NotFoundHandler<S, R> = dyn Fn(&mut S, &str, &str, Option<&R>, &mut EventContext<'_>) + Send + Sync;
+
+/// What [`AntiliaTable::row_attributes`] asks of each row.
+type RowAttributesFn<R> = dyn Fn(&R) -> TagAttributes + Send + Sync;
 
 /// What [`AntiliaTable::withhold`] adds to the actions of a row.
 type WithheldFn<R> = dyn Fn(&R, RowActions) -> RowActions + Send + Sync;
@@ -1066,6 +1069,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     toolbars: Vec<PageToolbar<S>>,
     json: Option<json::Json<R, F>>,
     row_hooks: RowHooks<S, R>,
+    row_attributes: Option<Box<RowAttributesFn<R>>>,
 }
 
 impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
@@ -1099,6 +1103,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             toolbars: Vec::new(),
             json: None,
             row_hooks: RowHooks::default(),
+            row_attributes: None,
         }
     }
 }
@@ -1144,6 +1149,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             toolbars: self.toolbars,
             json: self.json,
             row_hooks: self.row_hooks,
+            row_attributes: self.row_attributes,
         }
     }
 
@@ -1588,6 +1594,25 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     /// keys must be path segments. Not for a table whose rows are [read as JSON](Self::json_rows), which hears none.
     pub fn row_hooks(mut self, hooks: RowHooks<S, R>) -> Self {
         self.row_hooks = hooks;
+        self
+    }
+
+    /// The same table, whose rows' `<tr>`s have the classes and attributes `attributes` gives for them, after those of the
+    /// look (#1839), as a [`DataTable`](bails::table::DataTable::row_attributes)'s: that of a message that failed, say.
+    ///
+    /// ```
+    /// # use antilia_widgets::table::AntiliaTable;
+    /// use bails::table::TagAttributes;
+    /// # struct Message { failed: bool }
+    /// # fn of<S: 'static, F>(table: AntiliaTable<S, Message, F>) -> AntiliaTable<S, Message, F> {
+    /// table.row_attributes(|message: &Message| TagAttributes::new().class_when("failed", message.failed))
+    /// # }
+    /// ```
+    ///
+    /// A table whose rows are [read as JSON](Self::json_rows) renders an error with it: the data table module fills their
+    /// cells alone.
+    pub fn row_attributes(mut self, attributes: impl Fn(&R) -> TagAttributes + Send + Sync + 'static) -> Self {
+        self.row_attributes = Some(Box::new(attributes));
         self
     }
 
@@ -3902,7 +3927,10 @@ where
             body.attribute("id", &format!("{id}-row-{key}"));
             body.attribute("data-key", &key);
             body.attribute("data-number", &number.to_string());
-            body.attribute("class", classes.trim());
+            match &self.row_attributes {
+                Some(attributes) => attributes(row).write_row(classes.trim(), &mut body)?,
+                None => body.attribute("class", classes.trim()),
+            }
             body.markup(">");
             if self.selection != Selection::None {
                 body.markup("<td class=\"ant-data-table-selection\"><input type=\"checkbox\"");
@@ -4027,6 +4055,12 @@ where
                 ErrorKind::Internal,
                 "the reading of a table's JSON rows and the one the page loads its rows with are not both infinite \
                  or both paged",
+            ));
+        }
+        if self.row_attributes.is_some() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                "a table of JSON rows has `row_attributes`, which the data table module does not write",
             ));
         }
         let mut row = HtmlWriter::new();

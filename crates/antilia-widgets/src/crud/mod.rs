@@ -13,7 +13,8 @@
 //!
 //! The panel's element holds two elements: one with the columns of the table, as an [`AntiliaTable`]'s HTML writes
 //! them, each a template of its cells; and one with the fields that edit a record, as any panel's HTML writes them.
-//! The panel writes the rest: the toolbar, the table, its actions, the dialogs and their buttons.
+//! The panel writes the rest: the toolbar, the table, its actions, the dialogs and their buttons. A panel that only
+//! [lists](ReadOnly), or that only [deletes](Crud::permits), has no form's element.
 //!
 //! ```html
 //! <div bails:id="products">
@@ -208,6 +209,16 @@
 //! The panel's texts are the widgets' (`antilia-crud-…`, [`WidgetTextsExt`](crate::WidgetTextsExt)), and the headers'
 //! and fields' the application's, as for any table and form. A record is named in its messages by what
 //! [`describe`](Crud::describe) gives, «“Garden hose” was saved», or else as «the record».
+//!
+//! The text of a plain key in the bundle of the page's template, `antilia-crud-new-title`, is that of every panel of the
+//! page. One panel's own has there the path of the part that shows it before the key (#1840); of the panel at
+//! `products`:
+//!
+//! - `products-edit-title-antilia-crud-new-title`, `products-edit-title-antilia-crud-edit-title` and, with `describe`,
+//!   `products-edit-title-antilia-crud-edit-title-record`, the titles of the dialog that edits;
+//! - `products-delete-antilia-crud-delete-title`, the title of the one that deletes, and
+//!   `products-delete-confirm-question-antilia-crud-delete-question`, its question, which ends in `-record` with
+//!   `describe`.
 //!
 //! # Creating from elsewhere
 //!
@@ -1626,7 +1637,8 @@ impl<T, P: Records, K> Crud<T, P, K> {
 
     /// The same panel, which creates, edits or deletes a record only when `permits` says so for the request being
     /// answered (a role's rights, say, which it reads through [`bails::current`]): without the right it shows no «New»
-    /// and no row's «Edit» or «Delete», and refuses the events that would write. All are permitted by default.
+    /// and no row's «Edit» or «Delete», and refuses the events that would write. All are permitted by default. A panel
+    /// that permits neither to create nor to edit needs no element and no component for the form's fields.
     pub fn permits(mut self, permits: impl Fn(Write) -> bool + Send + Sync + 'static) -> Self {
         self.panel.permits = Arc::new(permits);
         self
@@ -1681,6 +1693,10 @@ impl<T, P: Records, K> Crud<T, P, K> {
 
     /// The dialog that edits a record asks before it closes over changes, as [`Dialog::confirm_discard`] does (#1026);
     /// a [floating](Self::floating) panel does not, but Escape leaves it open over changes.
+    ///
+    /// The browser sees the changes of the form's fields alone. It misses what an event changed in the record without
+    /// one, as an «Add a line» does to a list, until an element among the fields says so with `data-modified="true"`
+    /// (#1840).
     pub fn confirm_discard(mut self) -> Self {
         self.panel.confirm_discard = true;
         self
@@ -1820,7 +1836,7 @@ impl<R: 'static> EachChild<Column<R>> for PartColumns<R> {
 struct Elements<'s, 'm, R> {
     /// The columns' element; none in a panel that only creates.
     columns: Option<&'m Markup>,
-    /// The form's element and its fields; none in a panel whose records it only lists.
+    /// The form's element and its fields; none in a panel whose records it only lists, or that only deletes (#1838).
     form: Option<(&'m Markup, &'s dyn Component<R>)>,
 }
 
@@ -1971,7 +1987,8 @@ where
             Some((id, fields)) if self.writes() => Some((find(id).ok_or_else(|| parts_missing(markup))?, fields)),
             _ => None,
         };
-        if (columns.is_none() && !self.creates_only) || (form.is_none() && self.writes()) {
+        let edits = || self.permitted(Write::Create) || self.permitted(Write::Edit);
+        if (columns.is_none() && !self.creates_only) || (form.is_none() && edits()) {
             return Err(parts_missing(markup));
         }
         Ok(Elements { columns, form })
@@ -2583,6 +2600,8 @@ where
         if let Some(form) = parts.form {
             let (edit, edit_markup) = self.edit_dialog(form);
             cx.render_child(EDIT, &*edit, edit_markup, state)?;
+        }
+        if self.writes() {
             let (delete, delete_markup) = self.delete_dialog();
             cx.render_child(DELETE, &*delete, delete_markup, state)?;
         }

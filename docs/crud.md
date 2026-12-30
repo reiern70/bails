@@ -418,9 +418,56 @@ A button among the fields that changes the record, as the «Add a line» of a li
 (`Button::keep_input`) or skips its checks (`Button::skip_validation`): its handler gets the record, and the dialog
 stays open. Every other button of the form saves the record, after its handler. Enter in a field is «Save».
 
+`Crud::confirm_discard` has the dialog ask before it closes over changes. The browser sees those of the fields alone, not
+what such a button changed: an element among the fields with `data-modified="true"` tells it.
+
+The fields see the record alone, and not the page. Choices that come from the database are loaded for the request that
+shows or takes them, by a [`Loader`](../crates/bails/src/load.rs), which gets the request's context; so they are neither
+in the record nor in the page's state:
+
+```rust
+use bails::load::{Load, Loader};
+
+/// Loads the names of the shop's suppliers.
+#[derive(Clone)]
+pub struct Suppliers;
+
+impl<S: ?Sized> Loader<S> for Suppliers {
+    type Key = ();
+    type Value = Vec<String>;
+
+    fn key(&self, _record: &S) {}
+
+    async fn load(&self, _key: &(), cx: &PageContext<'_>) -> Result<Vec<String>> {
+        let pool = cx
+            .extension::<SqlitePool>()
+            .ok_or_else(|| Error::forbidden("the request has no database"))?;
+        sqlx::query_scalar("SELECT name FROM supplier ORDER BY name")
+            .fetch_all(pool)
+            .await
+            .or_failed()
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Order {
+    pub supplier: String,
+}
+
+pub fn supplier() -> impl Component<Order> {
+    Dropdown::new(lens!(Order => supplier), Load::new(Suppliers, Vec::clone)).loads(Suppliers)
+}
+```
+
+The key of a loader can hold what the choices depend on in the record, as the country whose towns they are. Two fields of
+one loader and key share one load.
+
 The record is kept in the page's state, which Bails stores with `postcard`: a format that does not name the types of
 its values. A field whose `Deserialize` reads any form, as `rust_decimal`'s `Decimal` does by default, is kept in its
 `str` form, as the price above.
+
+The table is an `AntiliaTable`, which `Crud::table` gives to change: a row looks like its data with
+`.table(|table| table.row_attributes(|product| TagAttributes::new().class_when("sold-out", …)))`.
 
 ## Saving, and what someone else saved
 
@@ -471,7 +518,8 @@ pub fn sold_stay<P: Records<Row = Product>>(panel: Crud<View, P>) -> Crud<View, 
 }
 ```
 
-The records a user may not even see are the scope's, above.
+The records a user may not even see are the scope's, above. A panel that permits only `Write::Delete` needs no element
+and no component for the form's fields.
 
 ## What the panel announces
 
@@ -511,16 +559,18 @@ the panel, above the table.
 ## Texts
 
 The panel's texts are the widgets' (`antilia-crud-…`), in English, German, Spanish and French. A page words them its
-own way in its template's bundle, as this one's dialogs say «New product».
+own way in its template's bundle, as this one's dialogs say «New product». The plain key, `antilia-crud-new-title`, words
+it for every panel of the page; the one that names a panel has the path of the part that shows it before:
+`products-edit-title-` for the titles of the dialog that edits, `products-delete-` for that of the question.
 The headers of the columns are the texts of their ids, `name`; the label a field's message names it by is the text
 `label` of the field, at its path in the panel: `products-edit-form-fields-name-label = Name`. So these are the page's
 texts:
 
 ```ftl
 # texts/en/shop.ftl
-antilia-crud-new-title = New product
-antilia-crud-edit-title = Edit product
-antilia-crud-delete-title = Delete product
+products-edit-title-antilia-crud-new-title = New product
+products-edit-title-antilia-crud-edit-title-record = Edit “{ $record }”
+products-delete-antilia-crud-delete-title = Delete product
 name = Name
 price = Price
 category = Category
@@ -583,6 +633,7 @@ async fn a_product_is_added_edited_and_deleted() {
     tester.start::<ShopPage>(()).await;
 
     tester.click("products:toolbar:new").await;
+    tester.assert_text("products:edit:title", "New product");
     tester
         .form("products:edit:form")
         .fill("fields:name", "Kite")
@@ -595,6 +646,7 @@ async fn a_product_is_added_edited_and_deleted() {
 
     let edit = [("action", EDIT_ACTION), ("key", "1")];
     tester.fire_with("products:table", ACTION_EVENT, &edit).await;
+    tester.assert_text("products:edit:title", "Edit “Kite”");
     tester
         .form("products:edit:form")
         .fill("fields:price", "17.50")
@@ -604,6 +656,7 @@ async fn a_product_is_added_edited_and_deleted() {
 
     let delete = [("action", DELETE_ACTION), ("key", "1")];
     tester.fire_with("products:table", ACTION_EVENT, &delete).await;
+    tester.assert_contains("Delete product");
     tester.form("products:delete:confirm").submit().await;
     tester.assert_text("changes", "3");
 }
