@@ -189,6 +189,10 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   dialog before the click goes (#1858), with a title, a message and the texts of its buttons from the state or in the
   page's language. The page keeps no state for it and the server hears of nothing until the user confirms. Without
   JavaScript nothing asks.
+- `antilia-widgets`: any component is dragged with `.draggable(id)` and takes what is dropped on it with `.on_drop(…)`, or
+  before or after it, as an element of a list, with `.on_drop_beside(…)` (#1859), of `DragExt`; the page shows where it
+  would go. `Tree::on_move` lets the user drag the nodes of a tree onto its branches. The browser needs JavaScript and a
+  mouse for it, so give another way too.
 - `EventContext::focus_path` finds a row of a `ListView` by its path, as `board:rows:7` (#1856); its element needs a
   `tabindex` to take the focus.
 - `bails-test`: the tester loads the content of a lazy panel into its page (#1816), as Wicket's

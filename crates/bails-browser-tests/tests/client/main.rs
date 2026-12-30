@@ -53,6 +53,7 @@ mod desktop;
 mod dialog;
 mod download_button;
 mod downloads;
+mod drag;
 mod drawing;
 mod dropdown;
 mod duplicate_tabs;

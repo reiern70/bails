@@ -126,6 +126,14 @@ function build(tree: HTMLElement, node: JsonNode, level: number, count: { nodes:
 	item.setAttribute('data-key', node.key);
 	item.setAttribute('aria-level', String(level));
 	item.tabIndex = -1;
+	if (tree.hasAttribute('data-antilia-drag-area')) {
+		item.draggable = true;
+		item.setAttribute('data-antilia-drag', node.key);
+		if (branch) {
+			item.setAttribute('data-antilia-drop', 'on');
+			item.setAttribute('data-antilia-onto', node.key);
+		}
+	}
 	const expanded = branch && Array.isArray(node.children);
 	if (branch) {
 		item.setAttribute('aria-expanded', String(expanded));

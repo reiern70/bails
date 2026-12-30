@@ -1,0 +1,9 @@
+/* What is dragged and where it would go (#1859): the classes the module drag.js sets. */
+[data-antilia-drag][draggable="true"]{cursor:grab}
+.antilia-tree [data-antilia-drag][draggable="true"]{cursor:inherit}
+.antilia-dragged{opacity:.5}
+.antilia-drop-on{outline:2px dashed var(--antilia-drop-color,var(--antilia-theme-primary,#2f6fd6));outline-offset:-2px}
+.antilia-drop-before{box-shadow:0 -3px 0 0 var(--antilia-drop-color,var(--antilia-theme-primary,#2f6fd6))}
+.antilia-drop-after{box-shadow:0 3px 0 0 var(--antilia-drop-color,var(--antilia-theme-primary,#2f6fd6))}
+.antilia-drop-left{box-shadow:-3px 0 0 0 var(--antilia-drop-color,var(--antilia-theme-primary,#2f6fd6))}
+.antilia-drop-right{box-shadow:3px 0 0 0 var(--antilia-drop-color,var(--antilia-theme-primary,#2f6fd6))}

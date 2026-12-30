@@ -264,6 +264,7 @@ pub mod date_picker;
 pub mod desktop;
 pub mod dialog;
 mod download_button;
+pub mod drag;
 pub mod dropdown;
 mod editor_sends;
 pub mod event_calendar;
@@ -334,6 +335,7 @@ pub use date_picker::{DatePicker, DatePickerOptions};
 pub use desktop::{Desktop, DesktopState, DesktopWindow, Panes, TaskbarSide};
 pub use dialog::{ConfirmDiscard, Dialog, DialogClose, DialogSize, DialogState};
 pub use download_button::DownloadButton;
+pub use drag::DragExt;
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups, TextGroups};
 pub use editor_sends::{EditorSends, EditorWait};
 pub use event_calendar::{CalendarEvent, CalendarView, EventCalendar, EventCalendarState};
@@ -584,6 +586,7 @@ pub fn assets() -> &'static [&'static Asset] {
             .chain([
                 &chart::CHART_CSS,
                 &crud::CRUD_CSS,
+                &drag::DRAG_CSS,
                 &field::FIELD_CSS,
                 &floating_panel::FRAME_CSS,
                 &lazy_panel::LAZY_PANEL_CSS,

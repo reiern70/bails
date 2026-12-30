@@ -34,6 +34,9 @@
 //! key alone, and refuses a node it does not show, a leaf's toggle, an action it was not given, and the selection of a
 //! branch unless [`select_branches`](Tree::select_branches) lets it. Its module moves the focus among the nodes by the
 //! keys of a WAI-ARIA tree: Up, Down, Right, Left, Home, End, Enter and Space.
+//!
+//! In a tree with [`on_move`](Tree::on_move) the user drags a node onto a branch (#1859): the tree sends
+//! [`DROP_EVENT`] with the key of the one in [`ID_FIELD`] and of the other in [`ONTO_FIELD`].
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashSet};
@@ -52,6 +55,7 @@ use bails::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::drag::{DRAG_ATTRIBUTE, DROP_ATTRIBUTE, DROP_EVENT, ID_FIELD, ON};
 use crate::table::BodyHeight;
 use crate::table::template::fill;
 use crate::tree_grid::{TreeIcons, TreeProvider};
@@ -86,6 +90,9 @@ pub const TOGGLE_MODE: &str = "toggle";
 
 /// The [`MODE_FIELD`] of the nodes selected from the last clicked to this one.
 pub const RANGE_MODE: &str = "range";
+
+/// The field of a node dropped that says the key of the branch it was dropped on.
+pub const ONTO_FIELD: &str = "onto";
 
 /// The resource of a branch's children, as JSON.
 pub const CHILDREN_RESOURCE: &str = "children";
@@ -128,6 +135,12 @@ const HEIGHT_ATTRIBUTE: &str = "data-antilia-height";
 
 /// The attribute of a tree that opens a branch as it selects it.
 const OPEN_ON_SELECT_ATTRIBUTE: &str = "data-antilia-tree-open-on-select";
+
+/// The attribute of a tree whose nodes the user drags onto its branches, for `drag.js`: they go nowhere else.
+const DRAG_AREA_ATTRIBUTE: &str = "data-antilia-drag-area";
+
+/// The attribute of a branch nodes are dropped on: its key.
+const ONTO_ATTRIBUTE: &str = "data-antilia-onto";
 
 /// The attribute of a JSON tree or tree grid that the ids of its nodes' elements start with.
 pub(crate) const NODES_ATTRIBUTE: &str = "data-antilia-tree-nodes";
@@ -259,6 +272,9 @@ enum Mode {
 
 type NodeHandler<S, N> = Arc<dyn Fn(&mut S, &N, &mut EventContext<'_>) + Send + Sync>;
 
+/// What runs with the node moved and the branch it was dropped on.
+type MoveHandler<S, N> = dyn Fn(&mut S, &N, &N, &mut EventContext<'_>) + Send + Sync;
+
 /// What runs when an event names a node the tree no longer shows, with the event or the action and the key.
 pub(crate) type NotFoundHandler<S> = dyn Fn(&mut S, &str, &str, &mut EventContext<'_>) + Send + Sync;
 
@@ -316,6 +332,7 @@ pub struct Tree<S, P: TreeProvider<S>, L> {
     icons: Box<dyn Fn(&S) -> TreeIcons + Send + Sync>,
     node_icon: Option<Box<NodeIcon<S, P::Node>>>,
     on_select: Option<NodeHandler<S, P::Node>>,
+    on_move: Option<Box<MoveHandler<S, P::Node>>>,
     actions: Actions<S, P::Node>,
     not_found: Option<Box<NotFoundHandler<S>>>,
 }
@@ -335,6 +352,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
             icons: Box::new(|_| TreeIcons::BUILT_IN),
             node_icon: None,
             on_select: None,
+            on_move: None,
             actions: Vec::new(),
             not_found: None,
         }
@@ -420,6 +438,24 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         self
     }
 
+    /// The same tree, whose nodes the user drags onto a branch (#1859): it runs `handler` with the node moved and the
+    /// branch it was dropped on, itself or one of its leaves, and renders again.
+    ///
+    /// Both are nodes the tree shows, and the branch is neither the node nor inside it, nor the one the node is in
+    /// already; whether the user may move the one into the other is the handler's to check. What the provider says has
+    /// children is a branch, so an empty folder that takes files says it has. To move nodes to the top, give the tree
+    /// one root.
+    ///
+    /// It needs JavaScript and a mouse, as [`drag`](crate::drag) says: give another way too, such as an
+    /// [`action`](Self::action) of the node.
+    pub fn on_move(
+        mut self,
+        handler: impl Fn(&mut S, &P::Node, &P::Node, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_move = Some(Box::new(handler));
+        self
+    }
+
     /// The same tree, which runs `handler` with the node whose element `data-antilia-tree-action="<name>"` the user
     /// clicked.
     pub fn action(
@@ -431,8 +467,8 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         self
     }
 
-    /// The same tree, which runs `handler` with the action, [`SELECT_EVENT`] or [`TOGGLE_EVENT`] for the tree's own,
-    /// and the key when the user acts on a node the tree no longer shows, then renders again.
+    /// The same tree, which runs `handler` with the action, [`SELECT_EVENT`], [`TOGGLE_EVENT`] or [`DROP_EVENT`] for
+    /// the tree's own, and the key when the user acts on a node the tree no longer shows, then renders again.
     pub fn on_not_found(
         mut self,
         handler: impl Fn(&mut S, &str, &str, &mut EventContext<'_>) + Send + Sync + 'static,
@@ -525,6 +561,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         let selectable = self.is_selectable(shown.branch);
         let selected = selectable && tree.is_selected(&shown.key);
         let path = cx.path().clone();
+        let movable = self.on_move.is_some() && cx.is_enabled();
         let out = cx.out();
         let mut class = String::from("antilia-tree-item");
         if !shown.branch {
@@ -545,6 +582,14 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
             out.attribute("aria-selected", if selected { "true" } else { "false" });
         }
         out.attribute("tabindex", if focused { "0" } else { "-1" });
+        if movable {
+            out.attribute(DRAG_ATTRIBUTE, &shown.key);
+            out.markup(" draggable=\"true\"");
+            if shown.branch {
+                out.attribute(DROP_ATTRIBUTE, ON);
+                out.attribute(ONTO_ATTRIBUTE, &shown.key);
+            }
+        }
         out.markup("><div class=\"antilia-tree-row\"");
         out.attribute("id", &(nodes_prefix(path.as_str()) + &hexadecimal(&shown.key)));
         out.markup(">");
@@ -639,7 +684,50 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
             .collect())
     }
 
+    /// Runs the handler of [`on_move`](Self::on_move) with the node dropped and the branch it was dropped on.
+    fn handle_move(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        let refused = |why: &'static str| Error::new(ErrorKind::BadRequest, why);
+        let handler = self
+            .on_move
+            .as_ref()
+            .ok_or_else(|| refused("the nodes of the tree do not move"))?;
+        let key = |field: &str| {
+            cx.param::<String>(field)?
+                .filter(|key| !key.is_empty() && key.len() <= MOST_KEY)
+                .ok_or_else(|| refused("the tree has no such key"))
+        };
+        let (moved, onto) = (key(ID_FIELD)?, key(ONTO_FIELD)?);
+        let shown = self.shown_nodes(state, self.tree(state)?)?;
+        let at = |key: &str| shown.iter().position(|each| each.key == key);
+        let (from, to) = match (at(&moved), at(&onto)) {
+            (Some(from), Some(to)) => (from, to),
+            (from, _) => {
+                let gone = if from.is_none() { &moved } else { &onto };
+                not_found(self.not_found.as_deref(), DROP_EVENT, gone, state, cx);
+                return Ok(());
+            }
+        };
+        if !shown[to].branch {
+            return Err(refused("a leaf of the tree takes no nodes"));
+        }
+        let level = shown[from].level;
+        let inside = shown[from + 1..].iter().take_while(|each| each.level > level).count();
+        if (from..=from + inside).contains(&to) {
+            return Err(refused("a node of the tree does not move into itself"));
+        }
+        cx.keep_page();
+        let parent = shown[..from].iter().rposition(|each| each.level < level);
+        if parent != Some(to) {
+            cx.add_self();
+            handler(state, &shown[from].node, &shown[to].node, cx);
+        }
+        Ok(())
+    }
+
     fn handle(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        if event.name() == DROP_EVENT {
+            return self.handle_move(state, cx);
+        }
         let (name, key) = requested(event, cx)?;
         if key.is_empty() || key.len() > MOST_KEY {
             return Err(Error::new(ErrorKind::BadRequest, "the tree has no such key"));
@@ -1180,6 +1268,11 @@ where
                 let url = cx.event_url(event);
                 cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{event}"), &url);
             }
+            if self.on_move.is_some() {
+                let url = cx.event_url(DROP_EVENT);
+                cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{DROP_EVENT}"), &url);
+                cx.set_attribute(DRAG_AREA_ATTRIBUTE, "");
+            }
             if self.json {
                 let url = crate::input::without_state(&cx.resource_url(CHILDREN_RESOURCE));
                 cx.set_attribute(CHILDREN_ATTRIBUTE, &url);
@@ -1273,6 +1366,9 @@ where
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::TREE_JS.url());
+        if self.on_move.is_some() {
+            crate::drag::head(head);
+        }
         if self.height.is_some() {
             crate::scrollbar::styles(head);
         }
