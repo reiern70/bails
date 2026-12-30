@@ -28,6 +28,8 @@ import {
 	BESIDE_FIELD,
 	CALL_LISTENERS_ATTRIBUTE,
 	CHILD_FIELD,
+	KEY_FIELD,
+	MODIFIERS_FIELD,
 	CALLS_META,
 	CLIENT_INFO_EVENT,
 	CLIENT_INFO_LANGUAGES,
@@ -162,6 +164,20 @@ export interface Options {
 	errorText: string;
 	/** Whether the page connects by WebSocket when the application takes them (#14). */
 	websocket: boolean;
+}
+
+/** The key of a keyboard event and the modifiers held with it (#1857), as the fields its call sends; none for another. */
+function keyFields(event: Event): { name: string; value: string }[] {
+	const { key, ctrlKey, shiftKey, altKey, metaKey } = event as KeyboardEvent;
+	if (!KEY_EVENTS.includes(event.type) || typeof key !== 'string') {
+		return [];
+	}
+	const held = Object.entries({ ctrl: ctrlKey, shift: shiftKey, alt: altKey, meta: metaKey });
+	const names = held.filter(([, down]) => down).map(([name]) => name);
+	return [
+		{ name: KEY_FIELD, value: key },
+		{ name: MODIFIERS_FIELD, value: names.join(' ') }
+	];
 }
 
 /** What the client needs of the browser; the tests give their own. */
@@ -1187,6 +1203,7 @@ export class Client {
 				return;
 			}
 			const request = this.#request(event, source, url, call);
+			request.attrs.ep.push(...keyFields(event));
 			if (child) {
 				request.attrs.ep.push({ name: CHILD_FIELD, value: child.id });
 			}

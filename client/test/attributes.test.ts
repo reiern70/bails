@@ -858,3 +858,17 @@ describe('a veil of its own', () => {
 		expect(veils()).toBe(0);
 	});
 });
+
+describe('keys', () => {
+	test('a key goes with the modifiers held, before the id of a child', async () => {
+		page(`<p id="keys" data-bails-on-keydown="/p?e=keys.keydown" ${ajax({ keydown: { sel: 'input' } })}><input id="field"></p>`);
+		const field = document.querySelector('#field')!;
+
+		field.dispatchEvent(new KeyboardEvent('keydown', { key: 'K', ctrlKey: true, shiftKey: true, bubbles: true }));
+		await server.answer();
+		field.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+
+		expect(server.fields(0)).toEqual([['bails-key', 'K'], ['bails-modifiers', 'ctrl shift'], ['bails-child', 'field']]);
+		expect(server.fields(1)).toEqual([['bails-key', '+'], ['bails-modifiers', ''], ['bails-child', 'field']]);
+	});
+});

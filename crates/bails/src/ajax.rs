@@ -260,6 +260,17 @@ pub const LOCAL_VEIL_ATTRIBUTE: &str = "data-bails-veil";
 /// [`EventContext::child`](crate::EventContext::child).
 pub const CHILD_FIELD: &str = "bails-child";
 
+/// The field of the key of a `keydown`, `keyup` or `keypress` (#1857), its `KeyboardEvent.key`: the client's own, read
+/// by [`EventContext::key`](crate::EventContext::key).
+pub const KEY_FIELD: &str = "bails-key";
+
+/// The field of the modifiers held with the key of [`KEY_FIELD`] (#1857): `ctrl`, `shift`, `alt` and `meta`, those
+/// held, separated by spaces.
+pub const MODIFIERS_FIELD: &str = "bails-modifiers";
+
+/// The most bytes of a key in [`KEY_FIELD`] the server reads.
+pub const KEY_LIMIT: usize = 32;
+
 /// The event a component's first timer sends, the others' being [`timer_event`]'s (#186, [`ComponentExt::on_timer`](crate::ComponentExt::on_timer)): the client
 /// sends it from an element with `data-bails-on-timer="<url>"` and [`TIMER_ATTRIBUTE`] at the element's interval,
 /// never from the browser's own events.

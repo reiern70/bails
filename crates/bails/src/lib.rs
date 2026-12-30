@@ -249,7 +249,7 @@ pub use compression::{Compression, Level as CompressionLevel};
 pub use content_hash::ContentHash;
 pub use download::{Download, DownloadFailure, DownloadMode, ResourceName};
 pub use error::{Error, ErrorKind, Result};
-pub use event::{Event, EventContext, PageReference, Params};
+pub use event::{Event, EventContext, KeyPress, PageReference, Params};
 pub use form::{
     Button, Check, CheckBox, CheckBoxMultipleChoice, CheckGroup, CheckGroupSelector, DropDownChoice, EditableLabel,
     FeedbackPanel, FieldPanel, FileField, FilesField, Form, ListChoice, ListMultipleChoice, PasswordField, Radio,

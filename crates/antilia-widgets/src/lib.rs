@@ -285,6 +285,7 @@ pub mod palette;
 pub mod popover;
 mod progress_bar;
 pub mod qr_code;
+pub mod question;
 pub mod resizable;
 pub mod rich_text;
 pub mod scrollbar;
@@ -349,6 +350,7 @@ pub use palette::{DisabledChoices, NoneDisabled, Palette, PaletteMatch, PaletteM
 pub use popover::{Popover, PopoverDesign, PopoverOptions, PopoverPlacement, PopoverState, PopoverVariant};
 pub use progress_bar::{ProgressBar, ProgressOptions, progress_styles};
 pub use qr_code::{Correction, QrCode};
+pub use question::{ConfirmExt, Question};
 pub use resizable::{Resizable, ResizableSize, ResizeAxis};
 pub use rich_text::{
     HtmlSanitizer, JsonSanitizer, MarkdownPolicy, MarkdownSanitizer, RICH_TEXT_TRUSTED_TYPES, RichTextCleaning,
@@ -588,6 +590,7 @@ pub fn assets() -> &'static [&'static Asset] {
                 &event_calendar::EVENT_CALENDAR_CSS,
                 &look::BUTTONS_CSS,
                 &menu::NO_SCRIPT_CSS,
+                &question::QUESTION_CSS,
                 &theme_editor::THEME_EDITOR_CSS,
                 &throttle::THROTTLE_CSS,
                 &time_field::TIME_FIELD_CSS,

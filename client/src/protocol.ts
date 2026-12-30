@@ -83,6 +83,12 @@ export const AJAX_ATTRIBUTE = 'data-bails-ajax';
 /** The field of a call that holds the id of the child an element's child selector matched (#186). */
 export const CHILD_FIELD = 'bails-child';
 
+/** The field of the key of a `keydown`, `keyup` or `keypress` (#1857), its `KeyboardEvent.key`. */
+export const KEY_FIELD = 'bails-key';
+
+/** The field of the modifiers held with that key (#1857): `ctrl`, `shift`, `alt` and `meta`, separated by spaces. */
+export const MODIFIERS_FIELD = 'bails-modifiers';
+
 /**
  * The attribute of an element that names the events the client listens for besides those it always does (#1605),
  * separated by spaces: `data-bails-listens="toggle scroll"`. Without it a script fires the event.

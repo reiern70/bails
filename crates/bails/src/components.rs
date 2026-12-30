@@ -1471,7 +1471,8 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     ///
     /// The handler changes the state and [adds](EventContext::add) the components to
     /// render again; the page is [kept](EventContext::keep_page), so the answer updates no others. A `change` or
-    /// `input` of a form control brings its name and value in [`EventContext::params`]. Without JavaScript the event is
+    /// `input` of a form control brings its name and value in [`EventContext::params`], and a `keydown` or a `keyup` its
+    /// key and the modifiers held, in [`EventContext::key`]. Without JavaScript the event is
     /// not sent: what must work without it belongs to a [`Link`] or a form (#9).
     ///
     /// `event` may name several events, separated by spaces, as Wicket's `AjaxEventBehavior("click keyup")`: the

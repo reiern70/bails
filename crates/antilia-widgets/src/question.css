@@ -1,0 +1,5 @@
+/* The dialog of a question (#1858): the widget Dialog's, inside a <dialog> of the browser's that covers the page. */
+.antilia-question{position:fixed;inset:0;width:auto;height:auto;max-width:none;max-height:none;margin:0;padding:0;border:0;overflow:visible;background:transparent;color:inherit}
+.antilia-question::backdrop{background:transparent}
+.antilia-question.dialog-theme-default .modal-dialog .modal-dialog-content{min-height:0}
+.antilia-question .modal-dialog-body{white-space:pre-line}

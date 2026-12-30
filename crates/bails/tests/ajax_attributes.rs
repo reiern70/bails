@@ -69,7 +69,10 @@ impl Page for TunedPage {
                 .enabled_when(|_: &Tally| false),
             keys: Container::empty()
                 .on("keydown keyup", |tally: &mut Tally, cx| {
-                    tally.heard = cx.event().to_owned();
+                    tally.heard = match cx.key() {
+                        Some(pressed) => format!("{} {pressed}", cx.event()),
+                        None => cx.event().to_owned(),
+                    };
                     cx.add(&HEARD);
                 })
                 .ajax_attributes(
@@ -245,6 +248,33 @@ async fn a_handler_reads_the_child_its_element_s_selector_matched() {
 
     tester.fire("rows", "click").await;
     tester.assert_text("heard", "none");
+}
+
+#[tokio::test]
+async fn a_handler_reads_the_key_and_the_modifiers_held() {
+    let mut tester = started(builder().build()).await;
+
+    for (key, held, heard) in [
+        ("K", "ctrl shift", "keydown Ctrl+Shift+K"),
+        ("k", "", "keydown K"),
+        ("+", "alt meta", "keydown Alt+Meta++"),
+        (" ", "ctrl", "keydown Ctrl+Space"),
+        ("Enter", "ctrlshift", "keydown Enter"),
+        ("Control", "ctrl", "keydown Ctrl"),
+        // No key: empty, too long, with a control character.
+        ("", "ctrl", "keydown"),
+        (&"x".repeat(33), "", "keydown"),
+        (
+            "a
+", "", "keydown",
+        ),
+    ] {
+        let fields = [("bails-key", key), ("bails-modifiers", held)];
+        tester.fire_with("keys", "keydown", &fields).await;
+        tester.assert_text("heard", heard);
+    }
+    tester.fire("keys", "keyup").await;
+    tester.assert_text("heard", "keyup");
 }
 
 /// A widget whose script fires `toggle` and `close`, in a component that hears the browser's.

@@ -1387,7 +1387,8 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
 - `AjaxEventBehavior("change")` is `.on("change", |state, cx| …)` on any component, for any event the browser or a
   script sends to its element, as `click`, `toggle`, `drop` (#1605) or a library's `shown.bs.modal` (#1632). Frequent ones, as `scroll`, come at most once
   each 200 ms, unless the component gives them a throttle of its own. Several events,
-  `AjaxEventBehavior("click keyup")`, are `.on("click keyup", …)`, and `cx.event()` tells which came.
+  `AjaxEventBehavior("click keyup")`, are `.on("click keyup", …)`, and `cx.event()` tells which came. `cx.key()` gives a
+  key event's key and the modifiers held (#1857).
 - A behavior's `updateAjaxAttributes(attributes)` is `.ajax_attributes("input", AjaxAttributes::new()…)` on the
   component, for its own events or a behavior's (#186): a channel (`Channel::drop("search")`), a throttle or a debounce
   (`.debounce(Duration::from_millis(300))`), `prevent_default()`, the event's propagation, a request timeout and a
@@ -1439,6 +1440,8 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   `updateAjaxAttributes` is a name the component gives its element, `.ajax_call_listener("confirm-delete")`, and the
   handlers a script registers under it, `Bails.ajaxCallListener('confirm-delete', { precondition: … })`: no
   JavaScript goes from the server. [The client's listeners](ajax-protocol.md#listeners) has the full table.
+  To ask before a click goes, `antilia-widgets` needs no script: `.confirm(Question::new(|_: &State| "Delete it?"))` on
+  a link or a button (#1858).
 
 ## Events between components: `send` and `onEvent`
 

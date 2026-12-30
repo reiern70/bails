@@ -676,3 +676,5 @@ antilia-crud-groups-rows =
        *[other] { $count } filas
     }
 antilia-crud-groups-empty = No hay registros que agrupar.
+antilia-question-confirm = Confirmar
+antilia-question-cancel = Cancelar
