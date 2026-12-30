@@ -105,7 +105,7 @@ use std::fmt;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use bails::session::{Forgotten, Replaced, SessionStore};
+use bails::session::{Forgotten, IsSession, Replaced, SessionStore};
 use bails::state::{
     InstanceId, RENDER_SLOTS, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore, StateToken,
     StoredState,
@@ -376,6 +376,9 @@ return 1
 /// How many ids of sessions whose expired key a save replaced a store keeps until the sessions' `take_expired` takes
 /// them (#181).
 const FORGOTTEN_KEPT: usize = 10_000;
+
+/// How many ids of sessions are read at once, as one is looked for by its key.
+const LISTED: usize = 1000;
 
 /// How much a [`RedisStore`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -945,6 +948,33 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> SessionStore for RedisSe
                 }
             }
             Ok(taken.into_iter().map(|id| (id, Forgotten::Expired)).collect())
+        })
+    }
+
+    fn find<'a>(&'a self, is: &'a IsSession<'a>) -> BoxFuture<'a, bails::Result<Option<SessionId>>> {
+        Box::pin(async move {
+            let failed = |error| Error::internal("the Redis store cannot list the sessions", error);
+            let mut connection = self.store.connection.clone();
+            let mut cursor = 0_u64;
+            loop {
+                let (next, listed): (u64, Vec<(String, f64)>) = redis::cmd("ZSCAN")
+                    .arg(self.expiries())
+                    .arg(cursor)
+                    .arg("COUNT")
+                    .arg(LISTED)
+                    .query_async(&mut connection)
+                    .await
+                    .map_err(failed)?;
+                let mut ids = listed.into_iter().map(|(id, _)| SessionId::new(id));
+                if let Some(found) = ids.find(|id| is(id)) {
+                    // The entry of a session that expired stays for `take_expired`.
+                    return Ok(self.load(&found, None).await?.map(|_| found));
+                }
+                if next == 0 {
+                    return Ok(None);
+                }
+                cursor = next;
+            }
         })
     }
 }

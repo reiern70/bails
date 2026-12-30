@@ -529,7 +529,7 @@ use crate::current::is_credential;
 use crate::head::check_attribute_url;
 use crate::html::escape;
 use crate::push::{PageKey, Topic};
-use crate::session::{self, SessionType};
+use crate::session::{self, KeptData, SessionTypes};
 use crate::{
     Answer, App, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Forgotten, InstanceId, Language, Mode, Resource,
     Result, SessionData, SessionKey,
@@ -1146,6 +1146,8 @@ pub enum SessionEnd {
     /// The store let it go before its time, to keep within a limit of its own, as a full
     /// [`MemorySessionStore`](crate::MemorySessionStore) does.
     Evicted,
+    /// The application ended it, from outside the session ([`App::end_session`], #1876), as an administrator does.
+    Revoked,
     /// Its record no longer reads, as after a change of the application's type of session data: the browser's next
     /// request starts a new session.
     Unreadable,
@@ -1164,19 +1166,19 @@ impl From<Forgotten> for SessionEnd {
 pub struct SessionEvent<'a> {
     key: SessionKey,
     language: Option<Language>,
-    /// The encoded data, when the session keeps more than the default; the outer `None` for a session that ended.
-    data: Option<Option<Vec<u8>>>,
-    ty: Option<SessionType>,
+    /// The encoded data; `None` for a session that ended.
+    data: Option<KeptData>,
+    types: &'a SessionTypes,
     extensions: Option<&'a Extensions>,
 }
 
 impl<'a> SessionEvent<'a> {
-    pub(crate) fn new(key: SessionKey, ty: Option<SessionType>, extensions: Option<&'a Extensions>) -> Self {
+    pub(crate) fn new(key: SessionKey, types: &'a SessionTypes, extensions: Option<&'a Extensions>) -> Self {
         Self {
             key,
             language: None,
             data: None,
-            ty,
+            types,
             extensions,
         }
     }
@@ -1204,14 +1206,12 @@ impl<'a> SessionEvent<'a> {
         self.language.as_ref()
     }
 
-    /// What the session keeps, of the application's type `S` ([`AppBuilder::session`](crate::AppBuilder::session)),
-    /// decoded when asked; `None` for a session that ended, which keeps nothing any longer, and for a type other than
-    /// the application's.
+    /// What the session keeps, of the type `S` of the application ([`AppBuilder::session`](crate::AppBuilder::session)) or
+    /// of a module ([`AppBuilder::module_session`](crate::AppBuilder::module_session)), decoded when asked; `None` for a
+    /// session that ended, which keeps nothing any longer, and for any other type.
     pub fn data<S: SessionData>(&self) -> Option<S> {
-        if !self.ty.is_some_and(|ty| ty.is::<S>()) {
-            return None;
-        }
-        session::decode_data(self.data.as_ref()?.as_deref())
+        let owner = self.types.owner::<S>().ok()?;
+        session::decode_data(self.data.as_ref()?.of(owner))
     }
 
     /// The value of type `T` in the extensions of the request that did what the listener hears, as a request

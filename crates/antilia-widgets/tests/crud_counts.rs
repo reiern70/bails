@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use antilia_widgets::crud::{Columns, Crud, CrudState, EDIT_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, Column, NEXT_PAGE_ACTION, PAGE_ACTION_PREFIX, TableData};
 use antilia_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields};
-use bails::data::{CrudProvider, DataProvider, Identifiable, InRequest, Query, Saved, Versioned, Written};
+use bails::data::{CrudProvider, DataProvider, Identifiable, InRequest, Query, Refusal, Saved, Versioned, Written};
 use bails::table::TableTextsExt;
 use bails::{
     App, Component, Container, DataPage, InState, Loaded, Mode, PageContext, Result, TextField, Texts, lens, template,
@@ -78,7 +78,7 @@ impl CrudProvider for Codes {
     }
 
     async fn delete(&self, _: &String, _: u64, _: &PageContext<'_>) -> Result<Written> {
-        Ok(Written::Refused)
+        Ok(Written::Refused(Refusal::default()))
     }
 }
 

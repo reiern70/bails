@@ -192,6 +192,8 @@ interface Content {
 	widths: number[];
 	/** Whether the table is as wide as its parent. */
 	fill: boolean;
+	/** Whether it had no rows as it was measured, for one laid out by its content. */
+	empty?: boolean;
 }
 
 /**
@@ -932,7 +934,9 @@ function whole(widths: number[]): number[] {
 /**
  * Lays the columns of a table whose columns stretch it, and which the server gave no widths, out by their content, as
  * Advanced Widgets lays those of its JSON grid out (#797): measured as the table is laid out by its content, then
- * fixed, the table as wide as its parent when it is. The table keeps those widths as the server draws it again.
+ * fixed, the table as wide as its parent when it is. The table keeps those widths as the server draws it again, but for
+ * those of the columns that rows come since are too wide for, which grow (#1832). Once it had rows, one whose columns
+ * have less room than they take keeps them all: its cells are cut anyway, and a push would move what the user presses.
  */
 function layOut(page: Page, table: HTMLTableElement): void {
 	table.classList.add(STRETCH);
@@ -950,7 +954,7 @@ function layOut(page: Page, table: HTMLTableElement): void {
 		if (widths.length !== columns.length || widths.length === 0) {
 			return;
 		}
-		content = { columns, widths, fill: table.hasAttribute(FILL) };
+		content = { columns, widths, fill: table.hasAttribute(FILL), empty: !hasRows(table) };
 		// Without its rows yet, it is measured again once they come and make it taller.
 		if (table.id && rows) {
 			page.contents.set(table.id, content);
@@ -964,6 +968,37 @@ function layOut(page: Page, table: HTMLTableElement): void {
 	}
 	apply(table, fitted(table, content));
 	table.classList.add(LAID_OUT);
+	const first = content.empty;
+	content.empty = first && !hasRows(table);
+	if (content === kept && (first || !squeezed(table, content)) && cuts(table)) {
+		const { widths } = measured(table);
+		if (widths.some((width, index) => width > content.widths[index])) {
+			content.widths = content.widths.map((width, index) => Math.max(width, widths[index]));
+			apply(table, fitted(table, content));
+		}
+	}
+}
+
+/** Whether the table shows a row, each with its cells. */
+function hasRows(table: HTMLTableElement): boolean {
+	const count = headerCells(table).length;
+	return Array.from(table.querySelectorAll<HTMLTableRowElement>('tbody tr'))
+		.some((row) => row.cells.length === count && tableOf(row) === table);
+}
+
+/** Whether the table is as wide as its parent, which has less room than the columns take by their content. */
+function squeezed(table: HTMLTableElement, content: Content): boolean {
+	const count = content.widths.length - (endsWithFiller(table) ? 1 : 0);
+	const taken = content.widths.slice(0, count).reduce((sum, width) => sum + width, 0);
+	return content.fill && taken >= roomOf(table) - spacingOf(table, content.widths.length);
+}
+
+/** Whether a cell of the table's rows is too narrow for what it holds. */
+function cuts(table: HTMLTableElement): boolean {
+	const count = headerCells(table).length;
+	return Array.from(table.querySelectorAll<HTMLTableRowElement>('tbody tr'))
+		.filter((row) => row.cells.length === count && tableOf(row) === table)
+		.some((row) => Array.from(row.cells).some((cell) => cell.scrollWidth > cell.clientWidth));
 }
 
 /**

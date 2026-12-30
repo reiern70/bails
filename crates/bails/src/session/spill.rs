@@ -124,6 +124,11 @@ impl Disk {
         self.files.live(now)
     }
 
+    /// The ids of those that have not expired.
+    pub(super) fn living(&self, now: Instant) -> Vec<SessionId> {
+        self.files.living(now)
+    }
+
     /// Writes the session of `id` to its file: gives the sessions it forgot to keep within its limits, `id` among
     /// them when it does not fit, or cannot be written.
     pub(super) fn spill(&mut self, id: SessionId, kept: Kept, now: Instant) -> Vec<(SessionId, Forgotten)> {

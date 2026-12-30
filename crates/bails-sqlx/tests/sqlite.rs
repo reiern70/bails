@@ -181,6 +181,7 @@ async fn the_sqlite_store_passes_the_session_store_suite() {
     let store = database.store().await;
 
     SessionStoreSuite::new(&store.sessions()).run().await;
+    SessionStoreSuite::new(&store.sessions()).finding().await;
     SessionIdSuite::new(store.sessions()).run().await;
 }
 

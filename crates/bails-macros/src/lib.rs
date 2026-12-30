@@ -89,7 +89,8 @@ use proc_macro::TokenStream;
 /// plain `<link rel="stylesheet" href="…">` and `<script type="module" src="…"></script>` in it are asked for as
 /// components ask for theirs (`Component::head`): each URL once on the page, and brought by an Ajax answer too; the
 /// rest only the page writes. `bails:href="/cart.css"`, and `bails:src`, `bails:action`, `bails:formaction` and
-/// `bails:poster`, there and anywhere in a template, write the
+/// `bails:poster`, and `bails:srcset="/a.png 1x, /a2.png 2x"` and `bails:imagesrcset` with a list of paths (#1815), there
+/// and anywhere in a template, write the
 /// attribute after `bails:` with the application's base path in front (#331). `<a bails:page="orders?tab=open">`, on
 /// an `<a>` without a `bails:id` outside the `<bails:head>`s, links to the page mounted under the name `orders`
 /// (`AppBuilder::mount_named`) with those parameters, and marks the link to the page shown with `aria-current="page"`
@@ -100,7 +101,11 @@ use proc_macro::TokenStream;
 /// again in development, and served by every application, which the macro registers it with (#255). It registers it
 /// with `inventory`, as the texts a template uses, which works on Linux, macOS, iOS, FreeBSD, Android, Windows, and
 /// WebAssembly when the module's constructors run (`__wasm_call_ctors`, as `wasm-bindgen` does); on another platform
-/// nothing is registered and the asset is not served, so use `asset!` and `AppBuilder::asset` there.
+/// nothing is registered and the asset is not served, so use `asset!` and `AppBuilder::asset` there. An `<img>`, a
+/// `<source>`, a `<video>`, an `<audio>`, a `<track>`, an `<a>` or a `<link rel="icon">` anywhere in a template names its
+/// file with `bails:asset="logo.png"` too, and a `<video>` its poster with `bails:asset-poster`, in the place of `src`,
+/// `srcset`, `href` or `poster` (#1814): that asset is named by the file's path in its package, so all the templates that
+/// name it share its URL, and it has its forms in styles and languages, `logo.es.png`.
 ///
 /// `<bails:head-items/>`, in the `<head>` of a page's template or of its layout, is where the page writes its head
 /// items and the client's script, which go before `</head>` without it: what the template writes after it comes after
@@ -245,8 +250,12 @@ pub fn template(attribute: TokenStream, item: TokenStream) -> TokenStream {
 /// The path is relative to the folder of the file the macro is in, as `include_bytes!`'s, which compiles the file into
 /// the binary; its segments are written with `/`, without `.` or `..`. The asset is named below the path of the module
 /// the macro is in, its crate's name first, `shop/cart/cart.css`, and its content type is that of its extension: `css`,
-/// `js`, `mjs`, `json`, `map`, `svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `ico`, `woff`, `woff2`, `ttf`,
-/// `otf`, `wasm` and `txt`; for another, the second argument gives it.
+/// `js`, `mjs`, `json`, `map`, `svg`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `apng`, `ico`, `cur`, `woff`,
+/// `woff2`, `ttf`, `otf`, `ttc`, `eot`, `wasm` and `txt`; for another, the second argument gives it.
+///
+/// The files a style sheet names with relative URLs, `url(icon.svg)` or `@import "base.css"`, are compiled in with it
+/// and served, each at the URL with its hash, which the sheet is written with (#1813); one that is not there does not
+/// compile. See `bails::asset`'s "The files of a style sheet".
 ///
 /// With debug assertions, the asset knows its file, which an application in development reads again when it changes;
 /// a release build records no path.

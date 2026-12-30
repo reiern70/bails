@@ -23,8 +23,8 @@ use std::time::Duration;
 
 use bails::data::filter::Filters;
 use bails::data::group::Period;
-use bails::data::{Constraint, DataProvider};
-use bails::{Answer, App, Mode, Resource, ResourceContext};
+use bails::data::{Constraint, DataProvider, Refusal};
+use bails::{Answer, App, Mode, Resource, ResourceContext, Text};
 use bails_sqlx::records::{
     AuditEntry, CompositeKey, Condition, Filtered, Join, NotAKey, PLACE, SqlCrud, SqlList, Table, TableRecord, Values,
     audit_log_table,
@@ -968,4 +968,26 @@ async fn a_delete_checks_the_owner_again_after_its_hook() {
         json!([1]),
         "nothing of the delete refused is written"
     );
+}
+
+/// A hook refuses a delete with the reason the user is told, and nothing is written (#1835).
+#[tokio::test]
+async fn a_hook_refuses_with_its_reason() {
+    let pool = memory(
+        "CREATE TABLE note (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, owner BIGINT NOT NULL, \
+         text TEXT NOT NULL, rank BIGINT NOT NULL)",
+    )
+    .await;
+    let table = Table::new("note").columns(["text", "rank"]);
+    let notes: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table).scope("owner", owner);
+    let refusal = || Refusal::because(Text::new("last-one"));
+    let notes = notes.before_delete(move |_, _, _| Box::pin(async move { Err(refusal().into()) }));
+    let notes: Arc<dyn Ops> = Arc::new(notes);
+    let mut ana = suite::tester(&notes, Some(1));
+    assert_eq!(suite::run(&mut ana, suite::insert("kept", 1)).await, json!(1));
+    assert_eq!(
+        suite::run(&mut ana, suite::keyed("delete", 1, 1)).await,
+        json!("Refused last-one")
+    );
+    assert_eq!(suite::run(&mut ana, suite::op("rows")).await, json!([1]));
 }
