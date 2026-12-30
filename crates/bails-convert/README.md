@@ -64,7 +64,8 @@ src/main/java/com/shop/HomePage.html:12:8: <wicket:link> linked `OrdersPage.html
 templates/home.html:20:1: #[template] refuses it: </td> closes <span> of line 19, column 5: close it first
 ```
 
-- Links in a `<wicket:link>`, which are to pages by their file or to files beside the class.
+- Links in a `<wicket:link>`, which are to pages by their file. A picture or another file beside the class becomes a
+  `bails:asset`: copy the file next to the template.
 - Code in attributes, as `onclick`, and `style` attributes, which Bails' Content-Security-Policy refuses.
 - Texts with markup, `escape="false"`.
 - Templates of one language, style or variation, as `HomePage_es.html`: Bails has one template for each component.

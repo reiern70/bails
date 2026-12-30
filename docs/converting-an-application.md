@@ -198,7 +198,7 @@ often:
 | It says | Do |
 |---|---|
 | `<wicket:link>` linked `OrdersPage.html` to its page | Write `bails:page="orders"`, the name the page is mounted by, or a plain URL while the page is still Wicket's |
-| `<wicket:link>` resolved `logo.png` from the class's folder | Serve the file as an [asset](for-wicket-developers.md#header-contributions) and write its URL |
+| `<wicket:link>` resolved `../logo.png` from the class's folder | Move the file next to the template and name it with `bails:asset="logo.png"`, as the command does for one that was next to the class: copy that one too |
 | A page of Bails runs no code in an attribute | Move the `onclick` into a script's file, or make it a component's [Ajax event](for-wicket-developers.md#ajax-links-behaviors-and-ajaxrequesttarget) |
 | The Content-Security-Policy of Bails refuses a `style` | Make it a class of the style sheet |
 | The id `user.name` is `user-name` in Bails | Nothing in the template: the field of the struct is `user_name` |

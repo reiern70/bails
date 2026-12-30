@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<bails:head><title>Products</title></bails:head>
+</head>
+<body>
+<div bails:id="notifications"></div>
+<p bails:id="changes" role="status">0</p>
+<div bails:id="products">
+  <table bails:id="columns">
+    <td bails:id="name">{{name}}</td>
+    <td bails:id="category">{{category}}</td>
+    <td bails:id="price" class="number">{{price}}</td>
+    <td bails:id="added" class="date">{{added}}</td>
+  </table>
+  <div bails:id="form" class="product-form">
+    <div class="field"><label><bails:message key="name">Name</bails:message>
+      <input type="text" bails:id="name" maxlength="80"></label></div>
+    <div class="field"><label><bails:message key="price">Price</bails:message>
+      <input type="text" bails:id="price" inputmode="decimal"></label></div>
+    <div class="field"><label bails:for="category"><bails:message
+      key="category">Category</bails:message></label> <select bails:id="category"></select></div>
+    <div class="field"><label bails:for="added"><bails:message
+      key="added">Date added</bails:message></label> <input type="date" bails:id="added"></div>
+  </div>
+</div>
+</body>
+</html>

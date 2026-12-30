@@ -468,6 +468,15 @@ impl<'r> AccessContext<'r> {
         self.exchange.session.data().map(SessionView::new)
     }
 
+    /// The key of the request's session, as [`PageContext::session_key`](crate::PageContext::session_key) gives it
+    /// (#1876): `None` when the request brings no session and makes none.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) while a view of the [session](Self::session) lives: let it go
+    /// first.
+    pub fn session_key(&self) -> Result<Option<crate::SessionKey>> {
+        self.exchange.session.key_beside_guards()
+    }
+
     /// The value of type `T` in the request's extensions: what
     /// [`AppBuilder::extension`](crate::AppBuilder::extension) puts into every request, or what a `tower` layer put
     /// there, such as the user an API's token names.

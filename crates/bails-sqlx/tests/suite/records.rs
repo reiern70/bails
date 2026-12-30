@@ -8,7 +8,7 @@ use bails::data::facet::FACET_ROWS;
 use bails::data::filter::{Criterion, Date, Filters, Number};
 use bails::data::group::{GroupedProvider, Grouping, Groups, Measure, Period};
 use bails::data::{CrudProvider, FacetAsked, Faceted, Identifiable, Query, Refusal, Saved, Sort, Written};
-use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
+use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result, Text};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -82,6 +82,7 @@ pub struct Op {
 fn refused(refusal: &Refusal) -> String {
     let constraint = refusal.constraint.map(|constraint| format!("{constraint:?}"));
     let told = constraint.iter().chain(&refusal.fields).map(String::as_str);
+    let told = told.chain(refusal.reason.as_ref().map(Text::key));
     std::iter::once("Refused").chain(told).collect::<Vec<_>>().join(" ")
 }
 
@@ -106,7 +107,10 @@ impl<T: CrudProvider<Row = Note, Filter = Filters> + Faceted + GroupedProvider> 
                     filters.set(&key, Some(criterion));
                 }
             }
-            let written = |written: Written| json!(format!("{written:?}"));
+            let written = |written: Written| match written {
+                Written::Refused(refusal) => json!(refused(&refusal)),
+                other => json!(format!("{other:?}")),
+            };
             let saved = |saved: Saved<i64>| match saved {
                 Saved::Inserted(id) => json!(id),
                 Saved::Refused(refusal) => json!(refused(&refusal)),

@@ -766,6 +766,81 @@ fn resized_table(fill: bool) -> Box<dyn Component<Loaded<Shown, Shows>>> {
     })
 }
 
+/// A table whose rows need more room than its headers, for the pages it opens empty in.
+#[template("table_later.html")]
+struct TableLaterView;
+
+/// The table searched by a name nobody has as it opens, as wide as its parent when `FILL` (#1832).
+struct EmptyPage<const FILL: bool>;
+
+impl<const FILL: bool> DataPage for EmptyPage<FILL> {
+    type Params = ();
+    type State = Shown;
+    type Data = Shows;
+
+    async fn init(params: (), cx: &PageContext<'_>) -> bails::Result<Shown> {
+        let mut shown = ContractPage::init(params, cx).await?;
+        shown.people.set_filter("nobody".to_owned());
+        Ok(shown)
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> bails::Result<Shows> {
+        ContractPage::load(shown, cx).await
+    }
+
+    fn build(_page: &Loaded<Shown, Shows>) -> Box<dyn Component<Loaded<Shown, Shows>>> {
+        Box::new(TableLaterView {
+            people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
+                &page.data().people
+            })
+            .search(100)
+            .full_width(FILL)
+            .columns(table_later_view::People {
+                name: Column::new(fields!(Person: name)),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {}),
+        })
+    }
+}
+
+/// Shows the rows of a table that opened with none, whose cells then show all they hold.
+async fn rows_come_later<const FILL: bool>() {
+    let (_server, browser, tab) = page_of::<EmptyPage<FILL>>().await;
+    tab.wait_for("document.querySelector('#bails-people.antilia-resizable-columns-laid-out') !== null")
+        .await;
+    assert_eq!(tab.eval::<usize>(&format!("{KEYS}.length")).await, 0);
+    let narrow = tab.eval::<f64>(&width("greet")).await;
+    tab.run(
+        "(() => { const text = document.querySelector('#bails-people input[type=\"search\"]'); text.value = ''; \
+           text.form.requestSubmit(); })()",
+    )
+    .await;
+    tab.wait_for(&format!("{KEYS}.length === 3")).await;
+    tab.wait_for(
+        "[...document.querySelectorAll('#bails-people tr[data-key] td')].every((cell) => \
+           cell.scrollWidth <= cell.clientWidth)",
+    )
+    .await;
+    if !FILL {
+        let wide = tab.eval::<f64>(&width("greet")).await;
+        assert!(wide > narrow, "the column grew from {narrow} to {wide}");
+    }
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_columns_of_a_table_that_opened_empty_grow_for_the_rows_that_come() {
+    rows_come_later::<false>().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn so_do_those_of_a_table_as_wide_as_its_parent() {
+    rows_come_later::<true>().await;
+}
+
 /// The JavaScript expression of the widths the table's `colgroup` sets, by comma.
 const COL_WIDTHS: &str = "Array.from(document.querySelectorAll('#bails-people > colgroup > col'))\
     .map((col) => col.getAttribute('data-dt-width')).join(',')";

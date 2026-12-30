@@ -1174,6 +1174,9 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
         self.sessions_apart().await;
         self.removal().await;
         self.taking().await;
+        if self.store.find(&|_| false).await.is_ok() {
+            self.finding().await;
+        }
         self.replacing().await;
         self.concurrent_saves().await;
         self.expiry().await;
@@ -1250,6 +1253,31 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
             Some(&b"luis"[..]),
             "{CHECK}: removing a session removed another"
         );
+    }
+
+    /// A session that lives is [found](SessionStore::find) among the others by its id (#1876), and one removed, or that
+    /// the store never saw, is not. [`run`](Self::run) leaves it out for a store that finds none, as those written before
+    /// it was there.
+    pub async fn finding(&self) {
+        const CHECK: &str = "finding a session";
+        let (ana, luis) = (SessionId::generate(), SessionId::generate());
+        self.save(CHECK, &ana, state("ana"), HOUR).await;
+        self.save(CHECK, &luis, state("luis"), HOUR).await;
+        for id in [&ana, &luis] {
+            assert_eq!(
+                self.find(CHECK, id).await.as_ref(),
+                Some(id),
+                "{CHECK}: a session kept was not found"
+            );
+        }
+        assert!(self.take(CHECK, &ana).await, "{CHECK}: a session kept was not taken");
+        for id in [&ana, &SessionId::generate()] {
+            assert_eq!(
+                self.find(CHECK, id).await,
+                None,
+                "{CHECK}: a session the store does not keep was found"
+            );
+        }
     }
 
     /// Taking a session forgets it, and says so once (#181): taking it again, or an id the store never saw, says it took
@@ -1559,6 +1587,11 @@ impl<'s, S: SessionStore + ?Sized> SessionStoreSuite<'s, S> {
             .take(id)
             .await
             .unwrap_or_else(|error| panic!("{check}: taking a session failed: {}", causes(&error)))
+    }
+
+    async fn find(&self, check: &str, id: &SessionId) -> Option<SessionId> {
+        let found = self.store.find(&|other| other == id).await;
+        found.unwrap_or_else(|error| panic!("{check}: finding a session failed: {}", causes(&error)))
     }
 
     async fn take_expired(&self, check: &str, limit: usize) -> Vec<(SessionId, Forgotten)> {

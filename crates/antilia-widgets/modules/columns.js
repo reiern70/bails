@@ -96,10 +96,13 @@ const total=shared.reduce((sum,width)=>sum+width,0);const least=widths.map((widt
 function whole(widths){let sum=0;let rounded=0;return widths.map((width)=>{sum+=width;const next=Math.round(sum);const each=next-rounded;rounded=next;return each;});}
 function layOut(page,table){table.classList.add(STRETCH);refits.set(table,()=>layOut(page,table));const columns=headerCells(table).map((cell)=>cell.getAttribute(COLUMN_ID));const kept=keepsWidths(table)?page.contents.get(table.id):undefined;let content;if(kept&&kept.columns.length===columns.length&&kept.columns.every((id,index)=>id===columns[index])){content=kept;}else{if(table.getClientRects().length===0){return;}
 const{widths,rows}=measured(table);if(widths.length!==columns.length||widths.length===0){return;}
-content={columns,widths,fill:table.hasAttribute(FILL)};if(table.id&&rows){page.contents.set(table.id,content);}}
+content={columns,widths,fill:table.hasAttribute(FILL),empty:!hasRows(table)};if(table.id&&rows){page.contents.set(table.id,content);}}
 if(content.fill&&table.getClientRects().length===0){return;}
 if(content.fill){table.setAttribute(FILL,'');}
-apply(table,fitted(table,content));table.classList.add(LAID_OUT);}
+apply(table,fitted(table,content));table.classList.add(LAID_OUT);const first=content.empty;content.empty=first&&!hasRows(table);if(content===kept&&(first||!squeezed(table,content))&&cuts(table)){const{widths}=measured(table);if(widths.some((width,index)=>width>content.widths[index])){content.widths=content.widths.map((width,index)=>Math.max(width,widths[index]));apply(table,fitted(table,content));}}}
+function hasRows(table){const count=headerCells(table).length;return Array.from(table.querySelectorAll('tbody tr')).some((row)=>row.cells.length===count&&tableOf(row)===table);}
+function squeezed(table,content){const count=content.widths.length-(endsWithFiller(table)?1:0);const taken=content.widths.slice(0,count).reduce((sum,width)=>sum+width,0);return content.fill&&taken>=roomOf(table)-spacingOf(table,content.widths.length);}
+function cuts(table){const count=headerCells(table).length;return Array.from(table.querySelectorAll('tbody tr')).filter((row)=>row.cells.length===count&&tableOf(row)===table).some((row)=>Array.from(row.cells).some((cell)=>cell.scrollWidth>cell.clientWidth));}
 function sharesOf(table){const colgroup=Array.from(table.children).find((each)=>each.matches(COLGROUP));const cells=headerCells(table);if(!colgroup||fits(table)||!table.hasAttribute(FILL)||colgroup.children.length!==cells.length
 ||!cells.some((cell)=>ownLeast(cell)>0)){return null;}
 const filler=endsWithFiller(table)?cells.length-1:-1;const given=Array.from(colgroup.children).map((col,index)=>index===filler?0:Number(col.getAttribute(WIDTH)?.match(SHARE_PATTERN)?.[1]??NaN));return given.every((share)=>Number.isFinite(share))?given:null;}

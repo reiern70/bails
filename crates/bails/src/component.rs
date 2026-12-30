@@ -3429,7 +3429,7 @@ impl<'r> RenderContext<'r> {
                                 out.attribute(attribute.name(), &self.attribute_text(attribute)?);
                             }
                             Node::PathAttribute(attribute) => {
-                                out.attribute(attribute.name(), &self.url_of_path(attribute.path())?);
+                                out.attribute(attribute.name(), &attribute.value(self)?);
                             }
                             Node::Child(child) => {
                                 return Err(Error::new(
@@ -3576,7 +3576,7 @@ impl<'r> RenderContext<'r> {
                     self.out.attribute(attribute.name(), &text);
                 }
                 Node::PathAttribute(attribute) => {
-                    let url = self.url_of_path(attribute.path())?;
+                    let url = attribute.value(self)?;
                     self.out.attribute(attribute.name(), &url);
                 }
                 Node::PageAttribute(link) => {
@@ -3868,7 +3868,7 @@ impl<'r> RenderContext<'r> {
         let paths = element
             .paths()
             .iter()
-            .map(|attribute| self.url_of_path(attribute.path()).map(|url| (attribute.name(), url)))
+            .map(|attribute| attribute.value(self).map(|url| (attribute.name(), url)))
             .collect::<Result<Vec<_>>>()?;
         self.out.template("<");
         self.out.template(element.name());
@@ -4342,7 +4342,7 @@ impl<'r> RenderContext<'r> {
                 .map(|attribute| (Cow::Borrowed(attribute.name()), attribute.value().map(Cow::Borrowed))),
         );
         for attribute in element.paths() {
-            match self.url_of_path(attribute.path()) {
+            match attribute.value(self) {
                 Ok(url) => attributes.push((Cow::Borrowed(attribute.name()), Some(Cow::Owned(escape_owned(url))))),
                 Err(error) => {
                     self.refused.get_or_insert(error);

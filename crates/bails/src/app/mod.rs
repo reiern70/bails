@@ -248,8 +248,8 @@ use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::request_body;
 use crate::session::{
-    Answered, RequestSession, SESSION_FORMAT, SESSION_PATH, SessionCell, SessionCookies, SessionType, Sessions,
-    SignInStore, SignIns,
+    Answered, RequestSession, SESSION_FORMAT, SESSION_PATH, SessionCell, SessionCookies, SessionType, SessionTypes,
+    Sessions, SignInStore, SignIns,
 };
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::state::{PAGE_STATE_FORMAT, SPENT_MARK_FORMAT};
@@ -284,6 +284,10 @@ pub struct App {
 }
 
 impl App {
+    pub(crate) fn of(inner: Arc<Inner>) -> Self {
+        Self { inner }
+    }
+
     /// Starts building an application.
     pub fn builder() -> AppBuilder {
         AppBuilder::default()
@@ -569,6 +573,7 @@ pub struct AppBuilder {
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
     session_type: Option<SessionType>,
+    module_sessions: Vec<(&'static str, SessionType)>,
     sign_ins: Option<SignIns>,
     session_idle: Duration,
     session_absolute: Duration,
@@ -714,6 +719,7 @@ impl Default for AppBuilder {
             texts: Texts::default(),
             session_store: None,
             session_type: None,
+            module_sessions: Vec::new(),
             sign_ins: None,
             session_idle: Duration::from_secs(30 * 60),
             session_absolute: Duration::from_secs(12 * 60 * 60),
@@ -1761,6 +1767,18 @@ impl AppBuilder {
         self
     }
 
+    /// Keeps `S` in each user's session for a module of the application, beside its own data and that of the other
+    /// modules (#1875): read and changed as [`session`](Self::session) says, by its type. The session's record names it
+    /// `name`, which stays the same from one release to the next. Given twice, with the same name and type, it is one.
+    /// See [the sessions](crate::session).
+    ///
+    /// The [building](Self::build) panics when two modules share a name, or when `S` is the application's data or
+    /// another module's.
+    pub fn module_session<S: SessionData>(mut self, name: &'static str) -> Self {
+        self.module_sessions.push((name, SessionType::of::<S>()));
+        self
+    }
+
     /// Keeps the sessions in `store`. By default they are kept in memory, in a [`MemorySessionStore`].
     pub fn session_store(mut self, store: impl SessionStore + 'static) -> Self {
         self.session_store = Some(Box::new(store));
@@ -2512,7 +2530,7 @@ impl AppBuilder {
                     store: self
                         .session_store
                         .unwrap_or_else(|| Box::new(MemorySessionStore::new())),
-                    ty: self.session_type,
+                    types: SessionTypes::new(self.session_type, self.module_sessions),
                     idle: self.session_idle,
                     absolute: self.session_absolute,
                     secrets,
