@@ -166,6 +166,9 @@
 //! # }
 //! ```
 //!
+//! A lazy panel (#1816) shows its placeholder until the test loads its content, with [`load_lazy`](Tester::load_lazy), or
+//! that of all the page's panels with [`load_all_lazy`](Tester::load_all_lazy).
+//!
 //! A file is attached to a form's file input with [`attach`](FormTester::attach), as a user who chooses it: the
 //! form's submit then goes as `multipart/form-data`, as the client sends it (#66), and its files reach the
 //! application's [`FileParts`](bails::form::FileParts).
@@ -222,6 +225,7 @@ pub use session::SessionChange;
 pub mod backings;
 mod component;
 mod csp;
+mod lazy;
 mod markup;
 mod probe;
 mod push;
@@ -649,6 +653,11 @@ impl Tester {
     /// [`fire`](Self::fire) does: what a widget's script sends, such as a data table's row action with its `action`
     /// and `key` (#62). The handler reads them in [`Event::form`](bails::Event::form).
     ///
+    /// The form controls of the component hold what is sent of them from then on (#1891), as in a browser, where the user
+    /// filled them in before it sent the event: a [`form`](Self::form) filled next has it, unless the answer updates the
+    /// component. The `change` or `input` of a check box without its field leaves it unchecked, as a browser sends none
+    /// then.
+    ///
     /// # Panics
     ///
     /// As [`fire`](Self::fire).
@@ -688,6 +697,12 @@ impl Tester {
                 },
             },
         };
+        if link.is_none()
+            && let Some(page) = &mut self.current
+        {
+            let whole = ["change", "input"].contains(&event);
+            markup::fill(&mut page.body, (PATH_ATTRIBUTE, path), fields, whole);
+        }
         async move {
             match link {
                 Some(link) => {
@@ -1180,11 +1195,12 @@ impl Tester {
     }
 
     /// Asserts that the element of the component at `path` has the attribute `name` with `value`. A flag without a
-    /// value, as `disabled`, has the empty value.
+    /// value, as `disabled`, has the empty value. Of a widget around a form control, as a drop-down's `<div>` around its
+    /// `<select>`, an attribute the element does not have is the control's (#1843), as `aria-invalid`.
     #[track_caller]
     pub fn assert_attribute(&self, path: &(impl NamedRef + ?Sized), name: &str, value: &str) -> &Self {
         let path = &self.named(path);
-        match self.shown(path).attribute(name) {
+        match self.attribute_of(path, name).as_deref() {
             Some(actual) if actual == value => {}
             Some(actual) => self.fail(format_args!(
                 "expected `{path}` to have {name}={value:?}, but it has {name}={actual:?}"
@@ -1196,11 +1212,12 @@ impl Tester {
         self
     }
 
-    /// Asserts that the element of the component at `path` has no attribute `name`.
+    /// Asserts that the element of the component at `path` has no attribute `name`, nor the form control a widget has
+    /// inside it (#1843).
     #[track_caller]
     pub fn assert_no_attribute(&self, path: &(impl NamedRef + ?Sized), name: &str) -> &Self {
         let path = &self.named(path);
-        if let Some(actual) = self.shown(path).attribute(name) {
+        if let Some(actual) = self.attribute_of(path, name) {
             self.fail(format_args!(
                 "expected `{path}` to have no {name}, but it has {name}={actual:?}"
             ));
@@ -1231,13 +1248,13 @@ impl Tester {
         self
     }
 
-    /// Asserts that the field at `path` is marked required (#1142): its element has `aria-required="true"` or
-    /// `required`.
+    /// Asserts that the field at `path` is marked required (#1142): its element, or the form control a widget has inside
+    /// it (#1843), has `aria-required="true"` or `required`.
     #[track_caller]
     pub fn assert_required(&self, path: &(impl NamedRef + ?Sized)) -> &Self {
         let path = &self.named(path);
-        let element = self.shown(path);
-        if element.attribute("required").is_none() && element.attribute("aria-required") != Some("true") {
+        let of = |name: &str| self.attribute_of(path, name);
+        if of("required").is_none() && of("aria-required").as_deref() != Some("true") {
             self.fail(format_args!(
                 "expected `{path}` to be required, but its element is not marked so"
             ));
@@ -1398,12 +1415,14 @@ impl Tester {
         self
     }
 
-    /// Asserts that the last step's Ajax answer moves the focus to the element of the component at `path` (#10).
+    /// Asserts that the last step's Ajax answer moves the focus to the element of the component at `path` (#10), or, of a
+    /// widget around a form control, to the control (#1843): the browser gives the focus to no `<div>`.
     #[track_caller]
     pub fn assert_focus(&self, path: &(impl NamedRef + ?Sized)) -> &Self {
         let path = &self.named(path);
         let focus = self.kept_page().focus.clone();
         let element = self.shown(path);
+        let element = self.control_at(path).unwrap_or(element);
         let id = element.attribute("id");
         if focus.is_none() || focus.as_deref() != id {
             self.fail(format_args!(
@@ -1634,6 +1653,26 @@ impl Tester {
         }
     }
 
+    /// The form control of the component at `path`: its element, or the one inside it with the component's path, as the
+    /// control a widget draws over (#64).
+    #[track_caller]
+    fn control_at(&self, path: &str) -> Option<Element> {
+        let is_control = |element: &Element| CONTROLS_OF_FORMS.contains(&element.name());
+        match self.find_preferring(path, is_control) {
+            Found::Element(element) => Some(element).filter(is_control),
+            Found::Placeholder | Found::Missing => None,
+        }
+    }
+
+    /// The attribute `name` of the element of the component at `path`, which the page must show, or else that of its
+    /// form control.
+    #[track_caller]
+    fn attribute_of(&self, path: &str, name: &str) -> Option<String> {
+        let element = self.shown(path);
+        let own = element.attribute(name).map(str::to_owned);
+        own.or_else(|| self.control_at(path)?.attribute(name).map(str::to_owned))
+    }
+
     #[track_caller]
     fn find(&self, path: &str) -> Found {
         self.find_preferring(path, |_| true)
@@ -1768,30 +1807,8 @@ impl Tester {
                 return None;
             }
             None => {
-                let (status, headers, body) = self.send(&Method::POST, &url, Some(body), true).await;
-                let answer = Answer::new(
-                    url.clone(),
-                    status,
-                    headers,
-                    String::from_utf8_lossy(&body).into_owned(),
-                );
-                let is_json = answer
-                    .headers
-                    .get(CONTENT_TYPE)
-                    .is_some_and(|value| value.as_bytes().starts_with(b"application/json"));
-                if answer.status != StatusCode::OK || !is_json {
-                    let page = answer.headers.get(ERROR_PAGE_HEADER);
-                    let page = page.and_then(|url| url.to_str().ok()).map(str::to_owned);
-                    self.current = Some(answer);
-                    self.show_error_page(page).await;
-                    return None;
-                }
-                serde_json::from_str(&answer.body).unwrap_or_else(|error| {
-                    panic!(
-                        "the answer to `{url}` is no answer of the Ajax protocol: {error}\n{}",
-                        answer.body
-                    )
-                })
+                let answer = self.send(&Method::POST, &url, Some(body), true).await;
+                self.ajax_answer_of(&url, answer).await?
             }
         };
         // The client fetches a download only for an answer that keeps the page.
@@ -1801,6 +1818,38 @@ impl Tester {
             .filter(|_| ajax.redirect.is_none() && !ajax.reload);
         self.answered(&url, ajax).await;
         download
+    }
+
+    /// The Ajax answer that a request to `url` was answered with; `None` when it is an error, which becomes the current
+    /// page, or the error page it names.
+    async fn ajax_answer_of(
+        &mut self,
+        url: &str,
+        (status, headers, body): (StatusCode, HeaderMap, Vec<u8>),
+    ) -> Option<AjaxResponse> {
+        let answer = Answer::new(
+            url.to_owned(),
+            status,
+            headers,
+            String::from_utf8_lossy(&body).into_owned(),
+        );
+        let is_json = answer
+            .headers
+            .get(CONTENT_TYPE)
+            .is_some_and(|value| value.as_bytes().starts_with(b"application/json"));
+        if answer.status != StatusCode::OK || !is_json {
+            let page = answer.headers.get(ERROR_PAGE_HEADER);
+            let page = page.and_then(|url| url.to_str().ok()).map(str::to_owned);
+            self.current = Some(answer);
+            self.show_error_page(page).await;
+            return None;
+        }
+        Some(serde_json::from_str(&answer.body).unwrap_or_else(|error| {
+            panic!(
+                "the answer to `{url}` is no answer of the Ajax protocol: {error}\n{}",
+                answer.body
+            )
+        }))
     }
 
     /// Goes to `page`, the error page a failed event names, as the client does (#1138); stays without one.

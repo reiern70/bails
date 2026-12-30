@@ -22,10 +22,15 @@ const RAW_TEXT: &[&str] = &["script", "style", "textarea", "title"];
 /// Where the element whose `id` is `id` is in `html`: its start tag, its content and its end tag. `None` when there is
 /// no such element, or its end tag is missing.
 pub(crate) fn element(html: &str, id: &str) -> Option<Range<usize>> {
+    element_with(html, "id", id)
+}
+
+/// [`element`], of the first element whose attribute `name` has `value`.
+fn element_with(html: &str, name: &str, value: &str) -> Option<Range<usize>> {
     let mut tags = Tags::new(html);
     let start = tags
         .by_ref()
-        .find(|tag| !tag.end && tag.attribute("id").is_some_and(|value| unescape(value) == id))?;
+        .find(|tag| !tag.end && tag.attribute(name).is_some_and(|found| unescape(found) == value))?;
     if start.self_closing || VOID.contains(&start.name.as_str()) {
         return Some(start.range);
     }
@@ -70,6 +75,90 @@ pub(crate) fn sync_labels(html: &mut String, labels: &BTreeMap<String, String>) 
     }
     for (range, text) in changes.into_iter().rev() {
         html.replace_range(range, &text);
+    }
+}
+
+/// Has the form controls in the element whose attribute `name` has `value` hold `fields`, what the user filled in and an
+/// event sent (#1891): the text of a text field or a text area, whether a check box or a radio button is checked, and
+/// the options a `<select>` has chosen. A control none of `fields` is of stays as it is, unless `whole`, and all the
+/// controls have one name, as those of one field: then a check box that is not sent is not checked, and a
+/// `<select multiple>` that is not sent has nothing chosen.
+pub(crate) fn fill(html: &mut String, (name, value): (&str, &str), fields: &[(&str, &str)], whole: bool) {
+    let Some(within) = element_with(html, name, value) else {
+        return;
+    };
+    let mut changes: Vec<(Range<usize>, String)> = Vec::new();
+    // The values sent of the `<select>` whose options come.
+    let mut chosen: Option<Vec<&str>> = None;
+    let part = &html[within.clone()];
+    let mut names = Tags::new(part)
+        .filter(|tag| !tag.end && ["input", "select", "textarea"].contains(&tag.name.as_str()))
+        .filter_map(|tag| tag.attribute("name"));
+    let first = names.next();
+    let whole = whole && names.all(|name| Some(name) == first);
+    let mut tags = Tags::new(part).peekable();
+    while let Some(tag) = tags.next() {
+        if tag.end {
+            if tag.name == "select" {
+                chosen = None;
+            }
+            continue;
+        }
+        if tag.name == "option" {
+            if let Some(chosen) = &chosen {
+                let end = tags.peek().map_or(part.len(), |next| next.range.start);
+                let own = tag.attribute("value").map_or_else(
+                    || {
+                        let text = unescape(&part[tag.range.end..end]);
+                        text.split_whitespace().collect::<Vec<_>>().join(" ")
+                    },
+                    unescape,
+                );
+                let selected = chosen.contains(&own.as_str());
+                changes.push((tag.range.clone(), tag.with("selected", selected.then_some(""))));
+            }
+            continue;
+        }
+        let Some(control) = tag.attribute("name").map(unescape) else {
+            continue;
+        };
+        let sent: Vec<&str> = fields
+            .iter()
+            .filter(|(name, _)| *name == control)
+            .map(|(_, value)| *value)
+            .collect();
+        match tag.name.as_str() {
+            "select" if !sent.is_empty() || whole && tag.attribute("multiple").is_some() => chosen = Some(sent),
+            "textarea" => {
+                if let Some(text) = sent.first() {
+                    let end = tags.peek().map_or(part.len(), |next| next.range.start);
+                    // The browser drops a line break right after the start tag.
+                    changes.push((tag.range.end..end, format!("\n{}", escape(text))));
+                }
+            }
+            "input" => {
+                let kind = tag.attribute("type").unwrap_or("text").to_ascii_lowercase();
+                match kind.as_str() {
+                    "checkbox" | "radio" => {
+                        if !sent.is_empty() || whole && kind == "checkbox" {
+                            let own = tag.attribute("value").map_or_else(|| "on".to_owned(), unescape);
+                            let checked = sent.contains(&own.as_str());
+                            changes.push((tag.range.clone(), tag.with("checked", checked.then_some(""))));
+                        }
+                    }
+                    "submit" | "image" | "button" | "reset" | "file" => {}
+                    _ => {
+                        if let Some(text) = sent.first() {
+                            changes.push((tag.range.clone(), tag.with("value", Some(text))));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for (at, text) in changes.into_iter().rev() {
+        html.replace_range(within.start + at.start..within.start + at.end, &text);
     }
 }
 
@@ -216,6 +305,19 @@ struct Tag<'h> {
 impl<'h> Tag<'h> {
     fn attribute(&self, name: &str) -> Option<&'h str> {
         self.attributes.iter().find(|(n, _)| n == name).map(|(_, value)| *value)
+    }
+
+    /// The start tag with the attribute `name` of `value`, or without it.
+    fn with(&self, name: &str, value: Option<&str>) -> String {
+        let mut text = format!("<{}", self.name);
+        for (attribute, own) in self.attributes.iter().filter(|(attribute, _)| attribute != name) {
+            text.push_str(&format!(" {attribute}=\"{}\"", own.replace('"', "&quot;")));
+        }
+        if let Some(value) = value {
+            text.push_str(&format!(" {name}=\"{}\"", escape(value)));
+        }
+        text.push_str(if self.self_closing { "/>" } else { ">" });
+        text
     }
 }
 
@@ -412,6 +514,48 @@ mod tests {
             "<meta name=\"bails-state\" content=\"1.2\">"
         );
         assert!(meta(PAGE, "bails-token").is_none());
+    }
+
+    #[test]
+    fn controls_hold_what_was_filled_in() {
+        let filled = |controls: &str, fields: &[(&str, &str)], whole: bool| {
+            let mut html = format!("<p>1 < 2</p><div bails:path=\"f:x\">{controls}</div><input name=\"x\">");
+            fill(&mut html, ("bails:path", "f:x"), fields, whole);
+            html.strip_prefix("<p>1 < 2</p><div bails:path=\"f:x\">")
+                .and_then(|rest| rest.strip_suffix("</div><input name=\"x\">"))
+                .expect("only what is inside changes")
+                .to_owned()
+        };
+        let input = "<input name=\"x\" value=\"old\" title='a \"b\"'>";
+        assert_eq!(
+            filled(input, &[("x", "a \"<b>")], true),
+            "<input name=\"x\" title=\"a &quot;b&quot;\" value=\"a &quot;&lt;b&gt;\">"
+        );
+        assert_eq!(filled(input, &[("y", "new")], true), input);
+        assert_eq!(
+            filled("<textarea name=\"x\">old</textarea>", &[("x", "a\n</textarea>")], true),
+            "<textarea name=\"x\">\na\n&lt;/textarea&gt;</textarea>"
+        );
+        let boxes = "<input type=\"checkbox\" name=\"x\" value=\"1\" checked=\"\"/>\
+            <input type=\"checkbox\" name=\"x\" value=\"2\"/>";
+        assert_eq!(
+            filled(boxes, &[("x", "2")], true),
+            "<input type=\"checkbox\" name=\"x\" value=\"1\"/>\
+             <input type=\"checkbox\" name=\"x\" value=\"2\" checked=\"\"/>"
+        );
+        assert_eq!(filled(boxes, &[], false), boxes);
+        assert_eq!(filled(boxes, &[], true), boxes.replace(" checked=\"\"", ""));
+        let two_fields = format!("{boxes}<input name=\"y\">");
+        assert_eq!(filled(&two_fields, &[], true), two_fields);
+        let select = "<select name=\"x\" multiple><option value=\"1\" selected=\"\">One</option>\
+            <option> Two &amp; a half </option></select>";
+        assert_eq!(
+            filled(select, &[("x", "Two & a half")], false),
+            "<select name=\"x\" multiple><option value=\"1\">One</option>\
+             <option selected=\"\"> Two &amp; a half </option></select>"
+        );
+        assert_eq!(filled(select, &[], true), select.replace(" selected=\"\"", ""));
+        assert_eq!(filled(select, &[], false), select);
     }
 
     #[test]

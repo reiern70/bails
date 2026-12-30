@@ -563,4 +563,6 @@ export interface Push extends Omit<Answer, 'state' | 'url' | 'base' | 'mark' | '
 	end?: boolean;
 	/** The push tells that the page's session ended (#793). */
 	sessionEnd?: boolean;
+	/** The access rule refused the connection as it opened (#1882): the page loads again, once in a while at most. */
+	refused?: boolean;
 }

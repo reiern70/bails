@@ -41,6 +41,7 @@ mod client_info;
 mod clipboard;
 mod collapsible;
 mod configure;
+mod control_focus;
 mod crud_panel;
 mod csp;
 mod data_table;

@@ -178,8 +178,7 @@
 //! [`Requested::Push`]:
 //!
 //! - as it opens, and as it opens again after a break, from the last push the page got: a refusal, `SignIn` or
-//!   `Deny`, answers it with the same `403` as a subscription token that is not the session's, and the page reloads,
-//!   which is asked as any request;
+//!   `Deny`, answers it with a push that reloads the page and nothing else, and the page is asked as any request;
 //! - at each of its checks, at the [heartbeat's](crate::AppBuilder::push_heartbeat) interval, 30 seconds by default,
 //!   whatever was pushed meanwhile, the first at a random moment within the first interval: a refusal ends the
 //!   connection with a push that reloads the page, and what waited for it is dropped. So a right taken away stops the

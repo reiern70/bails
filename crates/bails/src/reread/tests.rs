@@ -947,7 +947,7 @@ fn a_file_of_the_markup_is_the_compiled_asset_and_a_new_one_needs_a_rebuild() {
         "the compiled asset: {roots:?}"
     );
 
-    dir.write("home.html", "<p><img  bails:asset=\"new.svg\"></p>");
+    dir.write("home.html", "<p>A new one: <img bails:asset=\"new.svg\"></p>");
     let error = checked(source, 0, Duration::ZERO).unwrap_err();
     assert!(
         error.contains("home.html names the file `new.svg`, which it did not when the application was built"),

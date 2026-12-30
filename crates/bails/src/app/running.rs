@@ -205,7 +205,22 @@ impl App {
     /// gives how many. [`sweeping`](Self::sweeping), which the server's adapter runs, tells of each as its time is up;
     /// an application served otherwise calls this itself, now and then.
     pub fn sweep_connections(&self) -> usize {
-        let ended = self.inner.hub.heard.end_due(Instant::now());
+        self.sweep_connections_after(Duration::ZERO)
+    }
+
+    /// [`sweep_connections`](Self::sweep_connections) as if `later` had passed (#1883): a test of an application built
+    /// elsewhere, with its [`push_grace`](crate::AppBuilder::push_grace) of 15 seconds or another, closes a page's
+    /// connection and hears it leave without waiting.
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # let app = bails::App::builder().build();
+    /// // tester.disconnect();
+    /// assert_eq!(app.sweep_connections_after(Duration::from_secs(14)), 0);
+    /// app.sweep_connections_after(Duration::from_secs(15));
+    /// ```
+    pub fn sweep_connections_after(&self, later: Duration) -> usize {
+        let ended = self.inner.hub.heard.end_due(Instant::now() + later);
         self.inner.hub.heard.tell();
         ended
     }

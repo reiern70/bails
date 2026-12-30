@@ -1228,7 +1228,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 let urls = PageUrls::new(&base, token.as_str(), &exchange.session, instance, pushed, false)?;
                 Urls::Kept(Box::new(urls))
             };
-            let recording = recording(app);
+            let recording = inspecting(app, exchange);
             let rendering = Rendering {
                 mode: app.mode,
                 urls: urls.events(),
@@ -1263,7 +1263,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     format!("the lazy panel at `{target}` cannot be rendered alone"),
                 ));
             };
-            answer.rendered = recording.map(Recording::into_render);
+            inspect::<P>(exchange, &page.state, recording.as_ref());
+            if app.debug.is_some_and(|aids| aids.bar) {
+                answer.rendered = recording.map(Recording::into_render);
+            }
             answer.head = app
                 .head
                 .ajax(std::mem::take(&mut answer.head), route, app.mode, &forms)?;

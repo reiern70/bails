@@ -4,7 +4,8 @@
 //! it loaded, or loads again when the server no longer keeps it (#139). A push that comes while a click is on its way
 //! sends its topic's event after the click's answer, from the version the click made, with its render (#176). A page
 //! the access rule no longer allows reloads within a heartbeat, and one whose connection `end_session` closed connects
-//! again, or reloads when the rule refuses it then (#297).
+//! again, or reloads when the rule refuses it then (#297), without an error in the console (#1882). A page the browser left
+//! for another says so, and is told gone long before one whose connection broke (#1881).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,6 +16,7 @@ use axum::extract::Request;
 use axum::http::{Method, StatusCode};
 use axum::middleware::{Next, from_fn};
 use bails::access::{Access, AccessContext, AccessRule};
+use bails::lifecycle::{ConnectionEnd, ConnectionListener, PageConnection};
 use bails::push::{PUSH_PATH, Push, TopicOf};
 use bails::{App, ComponentExt, Container, Handle, Label, Link, Mode, Page, PageContext, Result, SessionKey, template};
 use bails_axum::RouterExt;
@@ -391,5 +393,66 @@ async fn a_page_whose_session_end_session_closed_connects_again_and_reloads_when
     tab.wait_for("window.before === undefined && document.body.textContent.includes('not allowed')")
         .await;
     assert_eq!(refused_reloads(&server), 1, "{:#?}", server.exchanges());
+    // The browser logs every connection answered with an error in the page's console (#1882).
+    let connections = server.wait_for_connections(3).await;
+    assert!(
+        connections
+            .iter()
+            .all(|exchange| exchange.status == Some(StatusCode::OK)),
+        "{connections:#?}"
+    );
     browser.close().await;
+}
+
+/// How many pages opened a connection, and how each ended.
+#[derive(Clone, Default)]
+struct Heard(Arc<Mutex<(usize, Vec<ConnectionEnd>)>>);
+
+impl ConnectionListener for Heard {
+    fn opened(&self, _page: &PageConnection) {
+        self.0.lock().unwrap().0 += 1;
+    }
+
+    fn ended(&self, _page: &PageConnection, end: ConnectionEnd) {
+        self.0.lock().unwrap().1.push(end);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_page_left_for_another_is_told_gone_long_before_the_grace_of_one_that_broke() {
+    for sockets in [false, true] {
+        let heard = Heard::default();
+        let mut app = App::builder()
+            .mount::<NotesPage>("/notes")
+            .mode(Mode::Production)
+            .connection_listener(heard.clone())
+            // Longer than the test waits.
+            .push_grace(Duration::from_secs(3600));
+        if sockets {
+            app = app.websockets();
+        }
+        let server = Server::start(Router::new().bails(app.build())).await;
+        let browser = Browser::launch().await;
+        let tab = page(&browser, &server).await;
+        let state = || heard.0.lock().unwrap().clone();
+        let wait = async |what: &str, count: usize, ends: &[ConnectionEnd]| {
+            let ends = ends.to_vec();
+            eventually(
+                what,
+                || async { (state() == (count, ends.clone())).then_some(()) },
+                || format!("heard {:?} with sockets: {sockets}", state()),
+            )
+            .await;
+        };
+        wait("the first page", 1, &[]).await;
+
+        // Another page of its own, by its address.
+        tab.go(&server.url("/notes")).await;
+        wait("the second page, and the first gone", 2, &[ConnectionEnd::Left]).await;
+
+        tab.run("setTimeout(() => location.assign('about:blank'))").await;
+        wait("the second gone", 2, &[ConnectionEnd::Left, ConnectionEnd::Left]).await;
+        browser.close().await;
+    }
 }

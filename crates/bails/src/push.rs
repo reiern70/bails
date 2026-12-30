@@ -633,6 +633,13 @@ pub struct Pushed {
     /// carries it as the rest; its push is never sent to a page.
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) reconnect: bool,
+    /// The page of `to` it does not go to (#1879), as the one that sent it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) but: Option<PageKey>,
+    /// Whether it says that the browser left the page it goes to (#1881), for the connection listeners of the server the
+    /// page was connected to; it is never sent to a page.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) left: bool,
 }
 
 impl Pushed {
@@ -643,6 +650,16 @@ impl Pushed {
             to,
             push,
             reconnect: false,
+            but: None,
+            left: false,
+        }
+    }
+
+    /// The same push, which does not go to `page`, though it is among those of [`to`](field@Self::to) (#1879).
+    pub fn but(self, page: PageKey) -> Self {
+        Self {
+            but: Some(page),
+            ..self
         }
     }
 
@@ -651,6 +668,14 @@ impl Pushed {
         Self {
             reconnect: true,
             ..Self::new(to, Push::new())
+        }
+    }
+
+    /// What says that the browser left `page` (#1881).
+    pub(crate) fn left(page: PageKey) -> Self {
+        Self {
+            left: true,
+            ..Self::new(page.into(), Push::new())
         }
     }
 
@@ -744,7 +769,17 @@ impl Pusher {
     /// Sends `push` to the pages of `to` that have a connection open, on every server: a [`TopicOf`] or a
     /// [`Topic`], a [`SessionKey`] or a [`PageKey`]. It does not wait, and a page that has no connection open misses it.
     pub fn send(&self, to: impl Into<Audience>, push: Push) {
-        self.bus.publish(Arc::new(Pushed::new(to.into(), push)));
+        self.publish(Pushed::new(to.into(), push));
+    }
+
+    /// Sends `push` as [`send`](Self::send) does, but not to `page` (#1879): for what the page `page` did itself, which
+    /// it shows already. A handler has [`EventContext::push_to_others`](crate::EventContext::push_to_others).
+    pub fn send_but(&self, page: &PageKey, to: impl Into<Audience>, push: Push) {
+        self.publish(Pushed::new(to.into(), push).but(page.clone()));
+    }
+
+    pub(crate) fn publish(&self, pushed: Pushed) {
+        self.bus.publish(Arc::new(pushed));
     }
 
     /// Ends the connections of the pages of `session` on every server, at once (#297): for when the user's rights
@@ -778,7 +813,7 @@ impl Pusher {
     /// };
     /// ```
     pub fn end_session(&self, session: &SessionKey) {
-        self.bus.publish(Arc::new(Pushed::reconnect(session.clone().into())));
+        self.publish(Pushed::reconnect(session.clone().into()));
     }
 
     /// How many connections the pages of `to` have open to this server now (#1596), by server-sent events and

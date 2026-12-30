@@ -144,11 +144,14 @@ const TYPED=new Set(['text','search','url','tel','email','password','number']);f
 const target=event.target;if(target?.nodeType!==1||!covered(target)){return false;}
 if(target.localName==='textarea'||target.isContentEditable){return false;}
 return!(space&&target.localName==='input'&&TYPED.has((target).type));}
-const FIRST_WAIT=1_000;const LONGEST_WAIT=30_000;class PushConnection{#open;#openSocket;#receive;#failed;#tell;#source=null;#socket=null;#greeted=false;#opened=false;#events=false;#socketUrl='';#refused=false;#pending=null;#sent=0;#tokens=[];#mark='';#base='';#last='';#failures=0;#timer=undefined;#ended=false;constructor(open,receive,openSocket,failed,tell){this.#open=open;this.#receive=receive;this.#openSocket=openSocket??null;this.#failed=failed??null;this.#tell=tell??(()=>undefined);}
+const FIRST_WAIT=1_000;const LONGEST_WAIT=30_000;class PushConnection{#open;#openSocket;#receive;#failed;#tell;#source=null;#socket=null;#greeted=false;#opened=false;#events=false;#socketUrl='';#refused=false;#pending=null;#sent=0;#tokens=[];#mark='';#base='';#last='';#failures=0;#timer=undefined;#leave=false;#ended=false;constructor(open,receive,openSocket,failed,tell){this.#open=open;this.#receive=receive;this.#openSocket=openSocket??null;this.#failed=failed??null;this.#tell=tell??(()=>undefined);}
 update(tokens,socket='',mark='',base=''){const same=tokens.length===this.#tokens.length&&tokens.every((token,i)=>token===this.#tokens[i]);if(same&&(this.#source!==null||this.#socket!==null||this.#timer!==undefined||this.#ended)){return;}
 this.close();this.#tokens=tokens;this.#mark=mark;this.#base=base;this.#socketUrl=this.#openSocket&&!this.#refused?socket:'';this.#ended=false;this.#failures=0;if(tokens.length>MAX_PUSH_TOKENS){console.error(`Bails: the page subscribes to more than ${MAX_PUSH_TOKENS} topics, so it gets no pushes`);this.#ended=true;}else if(tokens.length>0){this.#connect();}}
 close(){const source=this.#source;const opened=source!==null&&this.#opened;this.#source=null;this.#opened=false;source?.close();const socket=this.#socket;const greeted=socket!==null&&this.#greeted;this.#socket=null;this.#greeted=false;this.#events=false;socket?.close();this.#fail(new Error('the socket closed'));clearTimeout(this.#timer);this.#timer=undefined;if(opened){this.#tell(Topic.PUSH_CLOSED);}
 if(greeted){this.#tell(Topic.WEBSOCKET_CLOSED);}}
+left(){if(!this.#leave||this.#ended||this.#tokens.length===0){return null;}
+this.#leave=false;return`${this.#base}${PUSH_PATH}?${new URLSearchParams([[TOKEN_PARAM, this.#tokens[0]]])}`;}
+again(){if(this.#ended&&this.#timer===undefined){this.#ended=false;this.#failures=Math.ceil(Math.log2(LONGEST_WAIT/FIRST_WAIT));this.#retry(false);}}
 get socketOpen(){return this.#socket!==null&&this.#greeted;}
 get events(){return this.#socket!==null&&this.#greeted&&this.#events&&this.#pending===null;}
 send(url,body,signal){const socket=this.#socket;if(!socket||!this.events){return Promise.reject(new Error('the socket takes no events'));}
@@ -158,14 +161,14 @@ if(this.#mark!==''){query.append(MARK_PARAM,this.#mark);}
 if(this.#last!==''){query.append(LAST_PARAM,this.#last);}
 if(this.#socketUrl!==''){this.#connectSocket(`${this.#socketUrl}?${query}`);return;}
 const url=`${this.#base}${PUSH_PATH}?${query}`;let source;try{source=this.#open(url);}catch(error){console.error('Bails: the connection for pushes could not be opened',error);this.#retry();return;}
-this.#source=source;let opened=false;source.addEventListener('open',()=>{if(this.#source===source){opened=true;this.#opened=true;this.#failures=0;this.#tell(Topic.PUSH_OPEN);}});source.addEventListener('message',(event)=>{if(this.#source===source){if(typeof event.lastEventId==='string'&&event.lastEventId!==''){this.#last=event.lastEventId;}
+this.#source=source;let opened=false;source.addEventListener('open',()=>{if(this.#source===source){opened=true;this.#opened=true;this.#failures=0;this.#tell(Topic.PUSH_OPEN);}});source.addEventListener('leave',()=>{if(this.#source===source){this.#leave=true;}});source.addEventListener('message',(event)=>{if(this.#source===source){if(typeof event.lastEventId==='string'&&event.lastEventId!==''){this.#last=event.lastEventId;}
 this.#message(event.data);}});source.addEventListener('error',()=>{if(this.#source===source){const first=!opened&&this.#failures===0;this.close();this.#retry(!opened);if(first){this.#failed?.(url);}}});}
 #connectSocket(url){let socket;try{socket=this.#openSocket(url);}catch(error){console.error('Bails: the socket could not be opened',error);this.#fallBack();return;}
 this.#socket=socket;socket.addEventListener('message',(event)=>{if(this.#socket===socket){this.#frame(event.data);}});socket.addEventListener('error',()=>{if(this.#socket===socket){this.#tell(Topic.WEBSOCKET_ERROR);}});socket.addEventListener('close',()=>{if(this.#socket===socket){this.#lost();}});}
 #frame(data){let frame;try{frame=JSON.parse(String(data));}catch(error){console.error('Bails: the socket sent what is not JSON',error);return;}
 if(typeof frame!=='object'||frame===null){return;}
 if(!this.#greeted){if(frame.v!==PROTOCOL_VERSION){console.error('Bails: the socket is not of this version of the protocol, so the page keeps to server-sent events');this.#fallBack();return;}
-this.#greeted=true;this.#failures=0;this.#events=frame.events===true;this.#tell(Topic.WEBSOCKET_OPEN);}else if('push'in frame){if(typeof frame.id==='string'&&frame.id!==''){this.#last=frame.id;}
+this.#greeted=true;this.#failures=0;this.#events=frame.events===true;this.#leave=frame.leave===true;this.#tell(Topic.WEBSOCKET_OPEN);}else if('push'in frame){if(typeof frame.id==='string'&&frame.id!==''){this.#last=frame.id;}
 this.#pushed(frame.push,true);}else if(typeof frame.re==='number'){const pending=this.#pending;if(pending?.re===frame.re){this.#pending=null;pending.resolve(frame);}}else if(frame.events===false){this.#events=false;}}
 #lost(){const greeted=this.#greeted;this.close();if(greeted){this.#retry(false);}else{this.#fallBack();}}
 #fallBack(){this.close();this.#refused=true;this.#socketUrl='';this.#connect();}
@@ -409,7 +412,8 @@ const MOMENTS=Object.freeze({init:Topic.AJAX_CALL_INIT,queued:Topic.AJAX_CALL_QU
 ?new PushConnection(events,(push,socket)=>this.#pushed(push,socket),environment.socket,(url)=>void this.#refused(url),(topic)=>this.#connection(topic))
 :null;}
 listen(){this.#stopped=false;this.#life=new AbortController();this.#lost.start(this.#life.signal);const window=this.#environment.window;this.#guardTabs();const edited=(event)=>{if(isElement(event.target)){this.#edits.set(event.target,++this.#editCount);}};const handle=(event)=>this.#handle(event);const shown=(event)=>{if(event.persisted){this.#leaving=this.#duplicated;this.#busy.stop();if(this.#tabs&&!this.#duplicated){this.#checking=true;this.#tabs.resume();}
-if(this.#afterCheck.length===0){this.#whenChecked(()=>{this.#subscribe();this.#syncTimers();this.#sendClientInfo();this.#watchSession();});}}};const hidden=()=>{this.#tabs?.pause();this.#push?.close();this.#stopTimers();this.#session.stop();};const visibility=()=>{for(const[element,timers]of this.#timers){for(const ticking of timers.values()){this.#arm(element,ticking);}}
+if(this.#afterCheck.length===0){this.#whenChecked(()=>{this.#subscribe();this.#syncTimers();this.#sendClientInfo();this.#watchSession();});}}};const hidden=()=>{this.#tabs?.pause();this.#push?.close();const left=this.#push?.left();if(left){void this.#environment.fetch(left,{method:'POST',credentials:'same-origin',keepalive:true}).catch(()=>undefined);}
+this.#stopTimers();this.#session.stop();};const visibility=()=>{for(const[element,timers]of this.#timers){for(const ticking of timers.values()){this.#arm(element,ticking);}}
 this.#lazy.arm();};const keys=(event)=>{const covered=(element)=>this.#busy.veiled()||this.#localVeils.covers(element);if(veilDrops(event,covered)){event.preventDefault();event.stopImmediatePropagation();}};for(const type of KEY_EVENTS){window.addEventListener(type,keys,true);}
 const linked=(event)=>{if(isElement(event.target)){addState(event.target);}};for(const type of LINK_EVENTS){this.#document.addEventListener(type,linked,true);}
 const editor=(event)=>this.#editor(event);this.#document.addEventListener('keydown',editor,true);this.#document.addEventListener('focusout',editor,true);this.#document.addEventListener('input',edited,true);this.#document.addEventListener('change',edited,true);for(const type of EVENTS){this.#document.addEventListener(type,handle);}
@@ -606,6 +610,7 @@ async#setCookies(sealed,token,signal){const body=new URLSearchParams();body.appe
 const response=await this.#environment.fetch(`${base}${COOKIE_PATH}`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:body.toString(),credentials:'same-origin',signal});if(response.status!==204){throw new Error(`the cookies of the answer were not set (${response.status})`);}}
 #pushed(push,socket){if(this.#leaving||this.#stopped){return;}
 if(push.sessionEnd===true&&meta(this.#document,EXPIRY_META)===''){return;}
+if(push.refused===true&&!mayLoadAgain(this.#environment.window)){console.error('Bails: the server refused the connection for pushes, so the page gets none');this.#push?.again();return;}
 this.#queue.push({push,since:this.#editCount,socket});this.#next();}
 async#applyPush(item){const controller=new AbortController();this.#controller=controller;const push=item.push;try{await this.#apply({...push,state:undefined,url:undefined,mark:undefined},item.since,controller.signal);if(this.#current===item&&!this.#leaving){const topic=item.socket?Topic.WEBSOCKET_MESSAGE:Topic.PUSH_MESSAGE;for(const message of list(push.messages)){this.#publish(topic,message);}
 for(const fire of list(push.fire)){this.#fire(fire);}}}catch(error){console.error('Bails: a push could not be applied',error);}
