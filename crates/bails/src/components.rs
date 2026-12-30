@@ -1959,6 +1959,9 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     /// parameters, not as what the server sent. Data that is no `T` is refused as a bad request, and `handler` does not
     /// run. While the component or one around it is disabled, the element sends no
     /// event. Without JavaScript nothing is pushed.
+    ///
+    /// The element gets an id, as with [`with_markup_id`](Self::with_markup_id), so the handler can render it again
+    /// (#1877).
     fn on_topic<T, F>(self, topic: impl Into<TopicOf<T>>, handler: F) -> Decorated<S, Self>
     where
         S: 'static,
@@ -1966,6 +1969,35 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         F: Fn(&mut S, &mut EventContext<'_>, T) + Send + Sync + 'static,
     {
         Decorated::new(self).on_topic(topic, handler)
+    }
+
+    /// [`on_topic`](Self::on_topic) with a handler that gives a future (#1878), as one that asks the database: see
+    /// [`handler`](crate::handler).
+    ///
+    /// ```no_run
+    /// # use bails::{ComponentExt, Container};
+    /// # use bails::push::TopicOf;
+    /// # struct Board { last: String }
+    /// # async fn text_of(id: u64) -> bails::Result<String> { Ok(String::new()) }
+    /// const NOTES: TopicOf<u64> = TopicOf::new("notes");
+    ///
+    /// let notes = Container::empty().on_topic_async(NOTES, |board: &mut Board, cx, id| {
+    ///     Box::pin(async move {
+    ///         match text_of(id).await {
+    ///             Ok(text) => board.last = text,
+    ///             Err(error) => cx.fail(error),
+    ///         }
+    ///         cx.add_self();
+    ///     })
+    /// });
+    /// ```
+    fn on_topic_async<T, F>(self, topic: impl Into<TopicOf<T>>, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        T: serde::de::DeserializeOwned + 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>, T) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_topic_async(topic, handler)
     }
 
     /// Runs `handler` once the file of a download the component's handler ordered came (#179,
@@ -2239,7 +2271,8 @@ type FailedHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>, &DownloadFailure) 
 type HearHandler<S> = dyn Fn(&mut Announcement<'_, S>) + Send + Sync;
 
 /// What [`ComponentExt::on_push`] runs when a push fires its topic.
-type PushHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync;
+type PushHandler<S> =
+    dyn for<'a> Fn(&'a mut S, &'a mut EventContext<'_>, &serde_json::Value) -> BoxFuture<'a, ()> + Send + Sync;
 
 /// An Ajax behavior: the events it answers, its handler, and whether the field takes the event's input first.
 struct Handler<S> {
@@ -3006,7 +3039,30 @@ impl<S, C, const PRESENCE: bool, const HANDLED: bool> Decorated<S, C, PRESENCE, 
         S: 'static,
         F: Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync + 'static,
     {
-        self.topic(Topic::new(topic), Some(Box::new(handler)))
+        let run: Box<PushHandler<S>> = Box::new(move |state, cx, data| {
+            handler(state, cx, data);
+            Box::pin(ready(()))
+        });
+        self.topic(Topic::new(topic), Some(run))
+    }
+
+    /// [`on_topic`](Self::on_topic) with a handler that gives a future (#1878): see [`ComponentExt::on_topic_async`].
+    pub fn on_topic_async<T, F>(self, topic: impl Into<TopicOf<T>>, handler: F) -> Self
+    where
+        S: 'static,
+        T: serde::de::DeserializeOwned + 'static,
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>, T) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        let topic = topic.into();
+        let read = topic.clone();
+        let run: Box<PushHandler<S>> = Box::new(move |state, cx, data| match crate::push::read(&read, data) {
+            Ok(data) => handler(state, cx, data),
+            Err(error) => {
+                cx.fail(error);
+                Box::pin(ready(()))
+            }
+        });
+        self.topic(topic.into(), Some(run))
     }
 
     /// Subscribes the page to the pushes to `topic`, and runs `handler` when one fires it, with its data: see
@@ -3021,9 +3077,12 @@ impl<S, C, const PRESENCE: bool, const HANDLED: bool> Decorated<S, C, PRESENCE, 
         let read = topic.clone();
         self.topic(
             topic.into(),
-            Some(Box::new(move |state, cx, data| match crate::push::read(&read, data) {
-                Ok(data) => handler(state, cx, data),
-                Err(error) => cx.fail(error),
+            Some(Box::new(move |state, cx, data| {
+                match crate::push::read(&read, data) {
+                    Ok(data) => handler(state, cx, data),
+                    Err(error) => cx.fail(error),
+                }
+                Box::pin(ready(()))
             })),
         )
     }
@@ -3291,6 +3350,8 @@ impl<S> Decorations<S> {
     }
 
     fn topic(&mut self, topic: Topic, handler: Option<Box<PushHandler<S>>>) {
+        // Its handler renders the component again as a rule, and nothing says that it cannot before a push came (#1877).
+        self.markup_id |= handler.is_some();
         match self.topics.iter_mut().find(|(own, _)| *own == topic) {
             Some((_, own)) => *own = handler.or(own.take()),
             None => self.topics.push((topic, handler)),
@@ -3299,7 +3360,10 @@ impl<S> Decorations<S> {
 
     /// Runs the handler of the topic a push fired (#13), with its data; a topic the component subscribes to without one
     /// asks for nothing. The page is kept either way.
-    fn pushed(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+    async fn pushed(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()>
+    where
+        S: Send,
+    {
         let params = event.params();
         let topic = Topic::parse(params.get(TOPIC_FIELD).unwrap_or_default())?;
         let data = match params.get(DATA_FIELD) {
@@ -3318,7 +3382,7 @@ impl<S> Decorations<S> {
             ));
         }
         if let Some((_, Some(handler))) = own {
-            handler(state, cx, &data);
+            handler(state, cx, &data).await;
         }
         for attached in self.attached.iter().filter(subscribed) {
             if attached.behavior.is_enabled(state) {
@@ -3326,6 +3390,11 @@ impl<S> Decorations<S> {
             }
         }
         Ok(())
+    }
+
+    /// Whether it answers the event of a push, as it subscribes to topics.
+    fn takes_pushes(&self) -> bool {
+        !self.topics.is_empty() || self.attached.iter().any(|attached| !attached.topics.is_empty())
     }
 
     /// The language of its own it is in with `state` (#247).
@@ -3424,6 +3493,19 @@ impl<S: Send> Decorations<S> {
                 let url = escape_owned(cx.event_url(DOWNLOAD_FAILED_EVENT));
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{DOWNLOAD_FAILED_EVENT}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
+            }
+        }
+        // Its topics answer the event of a push, so a handler of that event never runs (#1878).
+        if self.takes_pushes() && cx.mode() == crate::Mode::Development {
+            let mut events = self.handlers.iter().flat_map(|handler| &handler.events);
+            if events.any(|event| event == PUSH_EVENT) {
+                crate::component::warn_once("push handler", markup.location(), || {
+                    format!(
+                        "the component `{}` subscribes to topics, so its handler of the event `{PUSH_EVENT}` never runs: \
+                         give the handler to the topic, with `on_topic` or `on_topic_async`",
+                        cx.path()
+                    )
+                });
             }
         }
         // The page subscribes to the component's topics (#13), and its element sends their pushes' events while it is
@@ -3583,10 +3665,8 @@ impl<S: Send> Decorations<S> {
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        if event.name() == PUSH_EVENT
-            && (!self.topics.is_empty() || self.attached.iter().any(|attached| !attached.topics.is_empty()))
-        {
-            return Box::pin(ready(self.pushed(event, state, cx)));
+        if event.name() == PUSH_EVENT && self.takes_pushes() {
+            return Box::pin(self.pushed(event, state, cx));
         }
         // Those of the wrapped component go on to it.
         let timer = timer_number(event.name()).and_then(|number| number.checked_sub(inner.timers() + 1));

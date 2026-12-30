@@ -169,6 +169,15 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   with its pages' states, and its open pages load again at once, on every server. A handler has the application from
   `current::request()`'s `app()`. `AccessContext::session_key` and `current::request()`'s `session_key` give the key too.
   To do, for a `SessionStore` of your own: write its `find`, without which `end_session` answers an error.
+- `EventContext::push_to_others` pushes to the pages of a topic but the one whose handler it is (#1879), and
+  `Pusher::send_but` leaves out the page of a key. That page is sent nothing, so it neither fires its event nor loads its
+  data for it.
+- `on_topic` gives its component's element an id, as `with_markup_id` does (#1877): its handler can render it again with
+  `cx.add_self()`, which failed at the first push without it.
+- `on_topic_async` takes a handler that waits, as one that asks the database (#1878). In development, a handler of the
+  event `push` on a component that subscribes to topics logs a warning, as it never runs.
+- A `PageConnection` tells who it is, where and since when (#1880): `session_data::<S>()`, what the session kept as the page
+  connected; `params::<P>()`, the page's parameters, so which room `/room/{id}` is; `client_address()`; and `since()`.
 
 ## 0.2.0 (2026-12-26)
 

@@ -26,11 +26,11 @@ use http_body::Frame;
 
 use super::routes::{MountId, Target};
 use super::sites::Sites;
-use super::{Exchange, Inner, connections, panics, security};
+use super::{ClientAddress, Exchange, Inner, connections, panics, security};
 use crate::access::{self, Access, AccessContext, Requested};
-use crate::lifecycle::{ConnectionEnd, PageConnection};
+use crate::lifecycle::{ConnectionEnd, Opening, PageConnection};
 use crate::push::{Audience, LAST_PARAM, MARK_PARAM, PageKey, Push, Pushed, TOKEN_PARAM, Timer, Topic};
-use crate::session::SessionCell;
+use crate::session::{KeptData, SessionCell};
 use crate::{Body, BoxFuture, InstanceId, SessionKey};
 
 /// The most pushes a connection keeps waiting for its page to read them: past it, the page is too slow, or gone, and
@@ -102,6 +102,7 @@ impl Entry {
             to: Audience::Page(PageKey::new(String::new())),
             push,
             reconnect: false,
+            but: None,
         }))
     }
 
@@ -211,6 +212,8 @@ struct Logged {
     count: u64,
     id: String,
     to: Audience,
+    /// The page of `to` it was not for (#1879).
+    but: Option<PageKey>,
     /// The push, while the hub keeps it whole.
     entry: Option<Arc<Entry>>,
 }
@@ -357,6 +360,7 @@ impl Hub {
             count: state.count,
             id: entry.pushed.id.clone(),
             to: entry.pushed.to.clone(),
+            but: entry.pushed.but.clone(),
             entry: (self.replay > 0).then(|| Arc::clone(&entry)),
         };
         state.log.push_back(logged);
@@ -369,7 +373,7 @@ impl Hub {
         }
         let mut gone = Vec::new();
         for (id, held) in state.connections.of(&entry.pushed.to) {
-            if !held.mailbox.put(Arc::clone(&entry)) {
+            if entry.pushed.but.as_ref() != Some(&held.subscriber.page) && !held.mailbox.put(Arc::clone(&entry)) {
                 gone.push(id);
             }
         }
@@ -399,7 +403,7 @@ impl Hub {
         connected
     }
 
-    fn take(self: &Arc<Self>, subscriber: Subscriber, since: Option<&Since>) -> Result<Connection, Full> {
+    fn take(self: &Arc<Self>, mut subscriber: Subscriber, since: Option<&Since>) -> Result<Connection, Full> {
         let mut state = self.lock();
         let session = Audience::Session(subscriber.session.clone());
         let session: Vec<u64> = state.connections.of(&session).map(|(id, _)| id).collect();
@@ -426,6 +430,9 @@ impl Hub {
                     mailbox.put(Arc::new(Entry::reload()));
                 }
             }
+        }
+        if let Some(about) = &mut subscriber.about {
+            self.heard.keep_since(about);
         }
         let about = subscriber.about.clone();
         let id = state.connections.insert(Held {
@@ -474,7 +481,7 @@ impl Hub {
         let mut missed = Vec::new();
         let skip = usize::try_from(from + 1 - first).unwrap_or(usize::MAX);
         for logged in state.log.iter().skip(skip) {
-            if subscriber.wants(&logged.to) {
+            if subscriber.wants(&logged.to) && logged.but.as_ref() != Some(&subscriber.page) {
                 match &logged.entry {
                     Some(entry) => missed.push(Arc::clone(entry)),
                     None => return CatchUp::Lost,
@@ -864,7 +871,7 @@ fn check(app: Weak<Inner>, watched: Watched, headers: &HeaderMap, extensions: &E
     parts.extensions = extensions.clone();
     Box::pin(async move {
         match app.upgrade() {
-            Some(app) => app.ask(&watched, parts).await,
+            Some(app) => app.ask(&watched, parts, None).await,
             None => Asked::Gone,
         }
     })
@@ -1098,10 +1105,14 @@ impl Inner {
         asked_parts.method = parts.method.clone();
         asked_parts.headers = parts.headers.clone();
         asked_parts.extensions = parts.extensions.clone();
-        let asked = self.ask(&watched, asked_parts).await;
+        let mut data = KeptData::default();
+        let asked = self.ask(&watched, asked_parts, Some(&mut data)).await;
         let since = match asked {
             Asked::Allowed => {
-                subscriber.about = self.page_connection(&subscriber, watched.mount);
+                let client = parts.extensions.get::<ClientAddress>().map(|client| client.0);
+                let params = watched.params.iter().flatten().next().cloned();
+                let opening = Opening::new(params, (self.sessions.types.clone(), data), client);
+                subscriber.about = self.page_connection(&subscriber, watched.mount, opening);
                 since
             }
             Asked::Gone => {
@@ -1138,7 +1149,7 @@ impl Inner {
 
     /// What the application hears of the connection of `subscriber`, whose page is mounted at `mount` (#1596); `None`
     /// for one that only development opens, for its reloads.
-    fn page_connection(&self, subscriber: &Subscriber, mount: MountId) -> Option<PageConnection> {
+    fn page_connection(&self, subscriber: &Subscriber, mount: MountId, opening: Opening) -> Option<PageConnection> {
         let route = self.routes.page_by_mount(mount)?;
         let own = self.live_reload.as_ref().map(|reload| &reload.topic);
         let mut topics: Vec<Topic> = subscriber
@@ -1157,6 +1168,7 @@ impl Inner {
             (route.type_id(), route.name(), Arc::clone(route.shared_pattern())),
             topics.into(),
             subscriber.socket,
+            opening,
         ))
     }
 
@@ -1169,7 +1181,9 @@ impl Inner {
     /// It fails closed: a session the store cannot read, and a rule that panics, cannot tell; a page that is no
     /// longer mounted, as after a deploy that moved it, is refused. Nothing is held across the store's answer, its only
     /// wait: the session's lock and the rule are taken after it.
-    pub(crate) async fn ask(&self, watched: &Watched, parts: Parts) -> Asked {
+    ///
+    /// With `data`, it writes there what the session of an allowed connection keeps, for the application to read (#1880).
+    pub(crate) async fn ask(&self, watched: &Watched, parts: Parts, data: Option<&mut KeptData>) -> Asked {
         let (mut session, opened) = self.sessions.open(&parts.headers).await;
         if let Some((id, end)) = session.take_found_ended() {
             self.tell_ended(&id, end, None);
@@ -1230,7 +1244,12 @@ impl Inner {
             self.forward_panics,
         );
         match decided {
-            Ok(Access::Allow) => Asked::Allowed,
+            Ok(Access::Allow) => {
+                if let Some(data) = data {
+                    *data = exchange.session.lock().kept_data().unwrap_or_default();
+                }
+                Asked::Allowed
+            }
             Ok(Access::SignIn | Access::Deny) => Asked::Refused,
             Err(panic) => {
                 tracing::error!(
@@ -1615,6 +1634,7 @@ mod tests {
                 (std::any::TypeId::of::<()>(), "Page", "/".into()),
                 subscriber.topics.iter().cloned().collect(),
                 false,
+                Opening::new(None, Default::default(), None),
             ));
             hub.connect(subscriber, None).ok().unwrap()
         };
