@@ -73,6 +73,11 @@ class Events {
 		this.#emit(new MessageEvent('message', { data, lastEventId: id }));
 	}
 
+	/** Asks the page to say when it is left (#1881). */
+	leave(): void {
+		this.#emit(new MessageEvent('leave', { data: '1' }));
+	}
+
 	break(): void {
 		this.#emit(new Event('error'));
 	}
@@ -362,6 +367,59 @@ describe('the connection', () => {
 		window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
 		expect(opened).toHaveLength(2);
 		expect(events().last).toBe('a1');
+	});
+
+	test('says that the page is left, once for each connection, where the server asked for it (#1881)', async () => {
+		page(BOARD);
+		await settle();
+		const hide = (): boolean => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+		const show = (): boolean => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+		events().open();
+		hide();
+		expect(server.requests, 'nobody asked').toEqual([]);
+
+		show();
+		events().open();
+		events().leave();
+		hide();
+		expect(events().closed).toBe(true);
+		expect(server.requests).toHaveLength(1);
+		expect(server.requests[0].url).toBe('/_bails/push?t=notes%7E0a%7Em1');
+		expect(server.requests[0].init).toMatchObject({ method: 'POST', keepalive: true });
+		hide();
+		expect(server.requests).toHaveLength(1);
+
+		show();
+		events().open();
+		events().leave();
+		events().push({ v: 1, end: true });
+		hide();
+		expect(server.requests, 'one the server ended is gone').toHaveLength(1);
+	});
+
+	test('one refused as it opened loads the page again, once in a minute, and else tries later (#1882)', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const refused = { v: 1, reload: true, end: true, refused: true };
+		sessionStorage.setItem(REFUSED_KEY, String(Date.now()));
+		page(BOARD);
+		await settle();
+		events().open();
+		events().push(refused);
+		await settle();
+		expect(environment.reload).not.toHaveBeenCalled();
+		expect(error).toHaveBeenCalledWith('Bails: the server refused the connection for pushes, so the page gets none');
+		expect(events().closed).toBe(true);
+		await vi.advanceTimersByTimeAsync(LONGEST_WAIT - 1);
+		expect(opened).toHaveLength(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(opened).toHaveLength(2);
+
+		vi.setSystemTime(Date.now() + REFUSED_WAIT);
+		events().open();
+		events().push(refused);
+		await settle();
+		expect(environment.reload).toHaveBeenCalledTimes(1);
+		expect(server.requests, 'nothing is asked, as the answer is known').toEqual([]);
 	});
 
 	test('closes when the client stops, and leaves no timer to open it again (#72)', async () => {

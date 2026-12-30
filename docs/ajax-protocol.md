@@ -380,7 +380,8 @@ the browser download without leaving the page (#179). The names are constants in
   element stays. An id that is not in the page is skipped. Elements are matched by their `id`, and otherwise by their
   place and tag; the `data-bails-widget` elements as the markup says. [How an Ajax answer updates the
   page](updates.md) says what an update keeps and what it does not, and how it compares with Wicket's replacement.
-- `focus` (string): the markup id of the element to focus once the updates are applied.
+- `focus` (string): the id of the element to focus once the updates are applied: the component's own, or that of the
+  form control inside it, as of a drop-down the server draws, which a label of the component names too (#1843).
 - `append` (array of `{ "name", "args" }`): once the updates are applied, in order, call the functions the application
   registered with the client under these names, with these arguments (`args` may be missing: no arguments). The server
   never sends JavaScript to run, which a strict Content Security Policy would block. The page's next request waits for
@@ -991,7 +992,9 @@ Under a base path, the path is below it: `/shop/_bails/push` (see [Under a base 
   signed.
 - It must come from the page's own site (`Origin`, or `Sec-Fetch-Site`).
 
-The answer is `200` with `Content-Type: text/event-stream`, kept open. Each push is an event with an `id` and one line
+The answer is `200` with `Content-Type: text/event-stream`, kept open. It starts with a comment, or, when the
+application asks to be told that the page is left, with the event `leave` (see [leaving the page](#leaving-the-page)).
+Each push is an event with an `id` and one line
 of JSON, a `Push` (below):
 
 ```
@@ -1003,11 +1006,19 @@ data: {"v":1,"fire":[{"topic":"people"}]}
 While nothing is pushed, the server sends a comment now and then, `:` and an empty line, a heartbeat that keeps
 proxies from closing the connection. Other answers: `400` without tokens or with more than 64, or with tokens that are
 malformed or name more than one page; `403` from another site, with tokens of another session, or with a mark that is
-not the page's, of another page or session, and when the page's own access or the application's access rule refuses
-the page the tokens name, with any of the sets of parameters they carry, or that page is no longer mounted (#297), the
-same bytes whatever refused it; `405` for another method; `503` when the
+not the page's, of another page or session, the same bytes whatever is wrong with it; `405` for another method; `503` when the
 server holds as many connections as it may, or could not tell whether the rule allows the connection, as its session
 store failed, so the page tries later.
+
+When the page's own access or the application's access rule refuses the page the tokens name, with any of the sets of
+parameters they carry, or that page is no longer mounted (#297), the connection opens, gets one push, without an id, and
+ends (#1882): a browser logs a connection answered with an error as an error of the page's. The page loads again, once a
+minute at most in a tab, as one [refused with `403`](#catching-up), and else opens the connection again after half a
+minute:
+
+```json
+{ "v": 1, "reload": true, "end": true, "refused": true }
+```
 
 The access rule is asked about the connection as it opens, and again at a fixed interval, the heartbeat's, whatever
 was pushed meanwhile (#297). When it refuses a connection that is open, the server sends a last push that reloads the
@@ -1031,6 +1042,30 @@ together do not come back together.
 A server keeps a session's connections to a limit: a new one past it ends the oldest with `end`. It ends them all with
 `end` when the session ends, at a logout, or when the store no longer keeps a session it kept when the page rendered
 (the `k` of the token), which it checks with the access rule.
+
+### Leaving the page
+
+A connection that closes does not say why: its network broke, and it opens again, or the browser went to another page.
+Where the application hears its pages' connections (a `ConnectionListener`, #1596) and waits longer than 2 seconds for
+one that broke (`push_grace`), the server asks the page to say when it is left (#1881), as the first event of the
+server-sent events, or with `"leave":true` in the socket's first frame:
+
+```
+event: leave
+data: 1
+
+```
+
+In `pagehide`, once it closed that connection, whichever it was, the page sends a request that outlives it (`fetch` with
+`keepalive`), with the first of its tokens alone and no body:
+
+```
+POST /_bails/push?t=<token>
+```
+
+It is checked as the connection is, but that the access rule is not asked, and answered with `204`. The page is told gone
+unless it connects again within 2 seconds, as after a reload or from the browser's cache, rather than within the
+`push_grace`. A page whose request does not arrive is told gone after the `push_grace`.
 
 ### Catching up
 
@@ -1065,8 +1100,7 @@ renders the components from the page's state and data, so it shows the same; mes
 when they come twice, or carry an id the page's script skips.
 
 A connection that fails before it opens may have been refused: the page shown again from the browser's cache after a
-login or a logout has tokens of the session that was, and a connection the server closed for the access rule to be
-asked anew (#297) may be refused as it opens again. An `EventSource` cannot tell, so the page asks: it sends the same
+login or a logout has tokens of the session that was. An `EventSource` cannot tell, so the page asks: it sends the same
 request with `fetch`, the first time the connection fails to open since the page loaded or since it was last open (one
 that opened and closed is no failure), and reads its status alone. On `403`,
 it loads again, with tokens and a mark of its own; once a minute at most in a tab (the session storage's
@@ -1086,6 +1120,7 @@ besides; all but `v` may be missing:
   request of its own session. A `push` of an element that waits in the queue, of the same topic, gives way to the newer
   one.
 - `end` (boolean): when `true`, the connection ends and the page does not open it again.
+- `refused` (boolean): `true` in the push that refuses a [connection](#the-connection) as it opens (#1882).
 
 The page applies a push in order with the answers to its requests, once the request on its way, and those that wait
 before the push came, are done: `redirect` or `reload`; then `head`, waiting for its items; then `prepend`,
@@ -1145,8 +1180,7 @@ no upgrade gets `426`; an application that does not take sockets, `404`; and one
 Socket and server-sent events share the server's connections: the same limits per session and per server, the same
 pushes kept for those that connect again, the same [catching up](#catching-up), the same heartbeats, which a socket
 sends as pings, the same checks of the access rule (#297), and the same end, when the session ends. A socket the rule
-refuses as it opens gets `403` before anything is upgraded, and the page falls back to server-sent events, which are
-refused the same way; one it refuses later gets the push that reloads the page, and closes.
+refuses, as it opens or later, gets the push that reloads the page, and closes.
 
 ### Frames
 
@@ -1158,7 +1192,8 @@ Every frame is a text frame of one JSON object. The server sends first:
 
 `v`, the protocol's version: a page that does not know it closes the socket and keeps to server-sent events and Ajax.
 `events`, whether the page sends its events over the socket; `false` for a session the browser carries in a cookie
-(`SealedSessionStore`), which other requests change. Then, as they come:
+(`SealedSessionStore`), which other requests change. `"leave": true`, when the application asks to be told that the page
+is [left](#leaving-the-page). Then, as they come:
 
 - A push, `{ "id": "3f1a9c0d5e7b2468", "push": { ... } }`: a [`Push`](#what-is-pushed) and its id, which the page
   sends as `last` when it connects again. The push that ends the connection may have no id; after it, the server

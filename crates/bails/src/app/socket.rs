@@ -87,6 +87,8 @@ pub struct Socket {
     cookies: Vec<(String, String)>,
     /// The extensions of the upgrade, which an event's request takes.
     extensions: Extensions,
+    /// Whether the page is asked to say when it is left (#1881).
+    leave: bool,
     /// Whether the first frame was sent.
     greeted: bool,
     /// Whether the page's events may come over the socket.
@@ -138,7 +140,8 @@ impl Socket {
         if !self.greeted {
             self.greeted = true;
             self.pulse.sent();
-            let hello = format!(r#"{{"v":{PROTOCOL_VERSION},"events":{}}}"#, self.events);
+            let leave = if self.leave { r#","leave":true"# } else { "" };
+            let hello = format!(r#"{{"v":{PROTOCOL_VERSION},"events":{}{leave}}}"#, self.events);
             return Poll::Ready(Some(Outgoing::Text(hello)));
         }
         loop {
@@ -472,6 +475,7 @@ impl Inner {
             headers,
             cookies,
             extensions: parts.extensions,
+            leave: self.hub.heard.asks_to_leave(),
             greeted: false,
             events,
             received: VecDeque::new(),

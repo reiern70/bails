@@ -26,11 +26,11 @@ use http_body::Frame;
 
 use super::routes::{MountId, Target};
 use super::sites::Sites;
-use super::{Exchange, Inner, connections, panics, security};
+use super::{ClientAddress, Exchange, Inner, connections, panics, security};
 use crate::access::{self, Access, AccessContext, Requested};
-use crate::lifecycle::{ConnectionEnd, PageConnection};
+use crate::lifecycle::{ConnectionEnd, Opening, PageConnection};
 use crate::push::{Audience, LAST_PARAM, MARK_PARAM, PageKey, Push, Pushed, TOKEN_PARAM, Timer, Topic};
-use crate::session::SessionCell;
+use crate::session::{KeptData, SessionCell};
 use crate::{Body, BoxFuture, InstanceId, SessionKey};
 
 /// The most pushes a connection keeps waiting for its page to read them: past it, the page is too slow, or gone, and
@@ -102,7 +102,21 @@ impl Entry {
             to: Audience::Page(PageKey::new(String::new())),
             push,
             reconnect: false,
+            but: None,
+            left: false,
         }))
+    }
+
+    /// The push that answers a connection the access rule refused as it opened (#1882): [`refused`](Self::refused), which
+    /// says so, so that the page does not load again and again.
+    fn refused_at_once() -> Self {
+        let refused = Self::refused();
+        let mut json = serde_json::to_value(&refused.pushed.push).expect("a push is JSON");
+        json["refused"] = true.into();
+        Self {
+            json: json.to_string().into(),
+            ..refused
+        }
     }
 
     fn new(pushed: Arc<Pushed>) -> Self {
@@ -211,6 +225,8 @@ struct Logged {
     count: u64,
     id: String,
     to: Audience,
+    /// The page of `to` it was not for (#1879).
+    but: Option<PageKey>,
     /// The push, while the hub keeps it whole.
     entry: Option<Arc<Entry>>,
 }
@@ -338,6 +354,12 @@ impl Hub {
     /// Hands `pushed` to the connections it is for, and keeps it for those that connect again. A push that closes
     /// connections (#297) closes those it is for, and is not kept: a page that connects again must not get it.
     pub(crate) fn deliver(&self, pushed: Arc<Pushed>) {
+        if pushed.left {
+            if let Audience::Page(page) = &pushed.to {
+                self.heard.left(page);
+            }
+            return;
+        }
         if pushed.reconnects() {
             let mut state = self.lock();
             let closed: Vec<u64> = state.connections.of(&pushed.to).map(|(id, _)| id).collect();
@@ -357,6 +379,7 @@ impl Hub {
             count: state.count,
             id: entry.pushed.id.clone(),
             to: entry.pushed.to.clone(),
+            but: entry.pushed.but.clone(),
             entry: (self.replay > 0).then(|| Arc::clone(&entry)),
         };
         state.log.push_back(logged);
@@ -369,7 +392,7 @@ impl Hub {
         }
         let mut gone = Vec::new();
         for (id, held) in state.connections.of(&entry.pushed.to) {
-            if !held.mailbox.put(Arc::clone(&entry)) {
+            if entry.pushed.but.as_ref() != Some(&held.subscriber.page) && !held.mailbox.put(Arc::clone(&entry)) {
                 gone.push(id);
             }
         }
@@ -399,7 +422,7 @@ impl Hub {
         connected
     }
 
-    fn take(self: &Arc<Self>, subscriber: Subscriber, since: Option<&Since>) -> Result<Connection, Full> {
+    fn take(self: &Arc<Self>, mut subscriber: Subscriber, since: Option<&Since>) -> Result<Connection, Full> {
         let mut state = self.lock();
         let session = Audience::Session(subscriber.session.clone());
         let session: Vec<u64> = state.connections.of(&session).map(|(id, _)| id).collect();
@@ -426,6 +449,9 @@ impl Hub {
                     mailbox.put(Arc::new(Entry::reload()));
                 }
             }
+        }
+        if let Some(about) = &mut subscriber.about {
+            self.heard.keep_since(about);
         }
         let about = subscriber.about.clone();
         let id = state.connections.insert(Held {
@@ -474,7 +500,7 @@ impl Hub {
         let mut missed = Vec::new();
         let skip = usize::try_from(from + 1 - first).unwrap_or(usize::MAX);
         for logged in state.log.iter().skip(skip) {
-            if subscriber.wants(&logged.to) {
+            if subscriber.wants(&logged.to) && logged.but.as_ref() != Some(&subscriber.page) {
                 match &logged.entry {
                     Some(entry) => missed.push(Arc::clone(entry)),
                     None => return CatchUp::Lost,
@@ -615,6 +641,17 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
+    /// A connection the access rule refused as it opened (#1882): no hub has it, and all it gets is the push that says so.
+    fn refused() -> Self {
+        let mailbox = Mailbox::default();
+        mailbox.put(Arc::new(Entry::refused_at_once()));
+        Self {
+            hub: Weak::new(),
+            id: 0,
+            mailbox: Arc::new(mailbox),
+        }
+    }
+
     /// The next push for the page; `None` once the connection ended.
     pub(crate) fn poll_next(&self, cx: &mut Context<'_>) -> Poll<Option<Arc<Entry>>> {
         self.mailbox.poll_next(cx)
@@ -864,7 +901,7 @@ fn check(app: Weak<Inner>, watched: Watched, headers: &HeaderMap, extensions: &E
     parts.extensions = extensions.clone();
     Box::pin(async move {
         match app.upgrade() {
-            Some(app) => app.ask(&watched, parts).await,
+            Some(app) => app.ask(&watched, parts, None).await,
             None => Asked::Gone,
         }
     })
@@ -895,11 +932,14 @@ impl Beat {
     }
 }
 
-/// The server-sent events of a connection: a comment first, so proxies pass the headers on at once; then each push as
+/// The server-sent events of a connection: a comment first, so proxies pass the headers on at once, or the event
+/// `leave`, which asks the page to say when it is left (#1881); then each push as
 /// an event, with its id; a comment as a heartbeat when nothing was pushed for a while.
 struct EventStream {
     connection: Connection,
     started: bool,
+    /// Whether the page is asked to say when it is left (#1881).
+    leave: bool,
     pulse: Pulse,
     /// The headers of the request, whose cookies bring the session the pulse checks.
     headers: HeaderMap,
@@ -913,10 +953,12 @@ impl http_body::Body for EventStream {
 
     fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
         const COMMENT: &[u8] = b":\n\n";
+        const LEAVE: &[u8] = b"event: leave\ndata: 1\n\n";
         let this = self.get_mut();
         if !this.started {
             this.started = true;
-            return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(COMMENT)))));
+            let first = if this.leave { LEAVE } else { COMMENT };
+            return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(first)))));
         }
         let checked = this.pulse.poll_check(cx, &this.headers, &this.extensions);
         if let Poll::Ready(Some(pulsed)) = &checked {
@@ -957,12 +999,32 @@ pub(crate) struct Subscribed {
 }
 
 impl Inner {
-    /// Answers a request for [`PUSH_PATH`](crate::push::PUSH_PATH): the page's connection, as server-sent events.
+    /// Answers a request for [`PUSH_PATH`](crate::push::PUSH_PATH): a `GET` with the page's connection, as server-sent
+    /// events, and a `POST`, which says that the browser left the page (#1881), with `204`.
     pub(crate) async fn push(self: &Arc<Self>, parts: &Parts) -> Response<Body> {
+        let leaves = parts.method == Method::POST;
+        if parts.method != Method::GET && !leaves {
+            let mut response = plain(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed");
+            response
+                .headers_mut()
+                .insert(ALLOW, HeaderValue::from_static("GET, POST"));
+            return response;
+        }
         let subscribed = match self.subscribed(parts) {
             Ok(subscribed) => subscribed,
             Err(refused) => return refused,
         };
+        if leaves {
+            // By the bus, as the page may have been connected to another server.
+            if self.hub.heard.heard() {
+                self.pusher.publish(Pushed::left(subscribed.subscriber.page));
+            }
+            let mut response = Response::new(Body::empty());
+            *response.status_mut() = StatusCode::NO_CONTENT;
+            let headers = response.headers_mut();
+            headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            return response;
+        }
         let (connection, pulse) = match self.connect(parts, subscribed).await {
             Ok(connected) => connected,
             Err(refused) => return refused,
@@ -970,6 +1032,7 @@ impl Inner {
         let stream = EventStream {
             connection,
             started: false,
+            leave: self.hub.heard.asks_to_leave(),
             pulse,
             headers: parts.headers.clone(),
             extensions: parts.extensions.clone(),
@@ -983,16 +1046,10 @@ impl Inner {
         response
     }
 
-    /// Who the request for a page's connection is for, by either transport (#13, #14): a `GET` from the page's own site,
-    /// with the session's cookie and 1 to 64 tokens of the page's subscriptions, all of one page and signed for that
-    /// session, and the page's mark, signed for both, if any (#139); otherwise its refusal: `405`, `403` or `400`. The
+    /// Who the request for a page's connection is for, by either transport (#13, #14): from the page's own site, with the session's cookie and 1 to 64 tokens of the page's subscriptions, all of one page and signed for that
+    /// session, and the page's mark, signed for both, if any (#139); otherwise its refusal: `403` or `400`. The
     /// id of the last push the page got counts only with the mark.
     pub(crate) fn subscribed(&self, parts: &Parts) -> Result<Subscribed, Response<Body>> {
-        if parts.method != Method::GET {
-            let mut response = plain(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed");
-            response.headers_mut().insert(ALLOW, HeaderValue::from_static("GET"));
-            return Err(response);
-        }
         if !security::is_same_origin(parts, &self.origins) {
             return Err(forbidden());
         }
@@ -1081,8 +1138,8 @@ impl Inner {
     }
 
     /// The connection of `subscribed` to this server's hub, with its pulse, which the runtime's timer in the request's
-    /// extensions beats, once the access rule allowed it (#297): otherwise the same `403` as a token that is not the
-    /// session's, and `503` when the check could not tell, or the hub takes no more. A connection whose session is
+    /// extensions beats, once the access rule allowed it (#297). One the rule refused gets the push that reloads the
+    /// page and nothing else (#1882), for a browser logs as an error each connection answered with one; `503` when the check could not tell, or the hub takes no more. A connection whose session is
     /// gone already ends at once, with a push that says so, and gets nothing it missed.
     pub(crate) async fn connect(
         self: &Arc<Self>,
@@ -1098,10 +1155,14 @@ impl Inner {
         asked_parts.method = parts.method.clone();
         asked_parts.headers = parts.headers.clone();
         asked_parts.extensions = parts.extensions.clone();
-        let asked = self.ask(&watched, asked_parts).await;
+        let mut data = KeptData::default();
+        let asked = self.ask(&watched, asked_parts, Some(&mut data)).await;
         let since = match asked {
             Asked::Allowed => {
-                subscriber.about = self.page_connection(&subscriber, watched.mount);
+                let client = parts.extensions.get::<ClientAddress>().map(|client| client.0);
+                let params = watched.params.iter().flatten().next().cloned();
+                let opening = Opening::new(params, (self.sessions.types.clone(), data), client);
+                subscriber.about = self.page_connection(&subscriber, watched.mount, opening);
                 since
             }
             Asked::Gone => {
@@ -1111,7 +1172,9 @@ impl Inner {
             Asked::Refused => {
                 self.hub.heard.refused(&subscriber.page, ConnectionEnd::Refused);
                 self.hub.heard.tell();
-                return Err(forbidden());
+                let timer = parts.extensions.get::<Timer>().cloned();
+                let pulse = Pulse::new(timer, self.push.heartbeat, None, None);
+                return Ok((Connection::refused(), pulse));
             }
             Asked::Unknown => return Err(plain(StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable")),
         };
@@ -1138,7 +1201,7 @@ impl Inner {
 
     /// What the application hears of the connection of `subscriber`, whose page is mounted at `mount` (#1596); `None`
     /// for one that only development opens, for its reloads.
-    fn page_connection(&self, subscriber: &Subscriber, mount: MountId) -> Option<PageConnection> {
+    fn page_connection(&self, subscriber: &Subscriber, mount: MountId, opening: Opening) -> Option<PageConnection> {
         let route = self.routes.page_by_mount(mount)?;
         let own = self.live_reload.as_ref().map(|reload| &reload.topic);
         let mut topics: Vec<Topic> = subscriber
@@ -1157,6 +1220,7 @@ impl Inner {
             (route.type_id(), route.name(), Arc::clone(route.shared_pattern())),
             topics.into(),
             subscriber.socket,
+            opening,
         ))
     }
 
@@ -1169,7 +1233,9 @@ impl Inner {
     /// It fails closed: a session the store cannot read, and a rule that panics, cannot tell; a page that is no
     /// longer mounted, as after a deploy that moved it, is refused. Nothing is held across the store's answer, its only
     /// wait: the session's lock and the rule are taken after it.
-    pub(crate) async fn ask(&self, watched: &Watched, parts: Parts) -> Asked {
+    ///
+    /// With `data`, it writes there what the session of an allowed connection keeps, for the application to read (#1880).
+    pub(crate) async fn ask(&self, watched: &Watched, parts: Parts, data: Option<&mut KeptData>) -> Asked {
         let (mut session, opened) = self.sessions.open(&parts.headers).await;
         if let Some((id, end)) = session.take_found_ended() {
             self.tell_ended(&id, end, None);
@@ -1230,7 +1296,12 @@ impl Inner {
             self.forward_panics,
         );
         match decided {
-            Ok(Access::Allow) => Asked::Allowed,
+            Ok(Access::Allow) => {
+                if let Some(data) = data {
+                    *data = exchange.session.lock().kept_data().unwrap_or_default();
+                }
+                Asked::Allowed
+            }
             Ok(Access::SignIn | Access::Deny) => Asked::Refused,
             Err(panic) => {
                 tracing::error!(
@@ -1244,8 +1315,7 @@ impl Inner {
     }
 }
 
-/// The refusal of a connection: the same bytes whatever refused it, a token that is not the session's or the access
-/// rule (#297).
+/// The refusal of a connection: the same bytes whatever is wrong with it.
 fn forbidden() -> Response<Body> {
     plain(StatusCode::FORBIDDEN, "Forbidden")
 }
@@ -1615,6 +1685,7 @@ mod tests {
                 (std::any::TypeId::of::<()>(), "Page", "/".into()),
                 subscriber.topics.iter().cloned().collect(),
                 false,
+                Opening::new(None, Default::default(), None),
             ));
             hub.connect(subscriber, None).ok().unwrap()
         };

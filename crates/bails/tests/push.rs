@@ -558,16 +558,30 @@ async fn a_connection_needs_the_session_of_its_tokens_and_a_page_of_it() {
         (
             Method::POST,
             query(&first),
+            vec![("cookie", bea_cookie.as_str())],
+            StatusCode::FORBIDDEN,
+            "another session's page said to be left",
+        ),
+        (
+            Method::POST,
+            query(&first),
+            vec![("cookie", ana_cookie.as_str()), ("origin", "https://elsewhere.test")],
+            StatusCode::FORBIDDEN,
+            "a page said to be left from another site",
+        ),
+        (
+            Method::PUT,
+            query(&first),
             vec![("cookie", ana_cookie.as_str())],
             StatusCode::METHOD_NOT_ALLOWED,
-            "posted",
+            "put",
         ),
     ];
     for (method, query, headers, status, why) in refused {
         let (answered, answer_headers, _) = open(&app, method.clone(), &query, &headers).await;
         assert_eq!(answered, status, "{why}");
-        if method == Method::POST {
-            assert_eq!(answer_headers["allow"], "GET");
+        if method == Method::PUT {
+            assert_eq!(answer_headers["allow"], "GET, POST");
         }
     }
 

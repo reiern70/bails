@@ -461,8 +461,9 @@
 //! A [`ConnectionListener`] hears which pages have a connection for [pushes](crate::push) open to this server (#1596),
 //! over server-sent events and WebSockets alike, as Wicket's `onConnect` and `onClose` of a `WebSocketBehavior`: a chat
 //! shows who is there, a document who has it open, a lock is freed when its page goes. Only a page that subscribes to a
-//! topic has a connection. Each comes with its [`PageConnection`]: the session's key, the page's type, route and key,
-//! and its topics.
+//! topic has a connection. Each comes with its [`PageConnection`]: the session's key and its
+//! [data](PageConnection::session_data), so who it is; the page's type, route, key and
+//! [parameters](PageConnection::params), so which room; its topics, the client's address, and since when.
 //!
 //! - [`opened`](ConnectionListener::opened): a page connected that was not connected before.
 //! - [`topics_changed`](ConnectionListener::topics_changed): a page connected again with other topics, as the client
@@ -470,11 +471,12 @@
 //! - [`ended`](ConnectionListener::ended), once for each `opened`, with its [`ConnectionEnd`].
 //!
 //! They hear pages, not single connections. One that breaks and comes back within the application's
-//! [`push_grace`](crate::AppBuilder::push_grace), 15 seconds by default, is not told of at all, nor is a reload of the
-//! page's stored version. So a page that is closed is told gone once that time is up, and a page the server knows will
-//! not come back at once. The server finds a connection that broke without a word, as of a computer that lost its
-//! network, when a heartbeat fails, so within about the [`push_heartbeat`](crate::AppBuilder::push_heartbeat) more. A
-//! login renews the session and its key, so its pages are heard anew under the new one, and end under the old one.
+//! [`push_grace`](crate::AppBuilder::push_grace), 15 seconds by default, is not told of at all. A page the browser
+//! left, for another or as it was closed, says so as it goes (#1881), and has 2 seconds to come back, so a reload of the
+//! page's stored version is not told of either; one the server knows will not come back is told gone at once. The server
+//! finds a connection that broke without a word, as of a computer that lost its network, when a heartbeat fails, so
+//! within about the [`push_heartbeat`](crate::AppBuilder::push_heartbeat) more. A login renews the
+//! session and its key, so its pages are heard anew under the new one, and end under the old one.
 //!
 //! The time is watched by the task the server's adapter runs ([`App::sweeping`]); an application served otherwise calls
 //! [`App::sweep_connections`]. The listeners hear a page's changes in order, one at a time. A panic in one is caught and
@@ -510,11 +512,12 @@ use std::any::{Any, TypeId, type_name};
 use std::borrow::Cow;
 use std::fmt;
 use std::future::ready;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use crate::clock::Instant;
+use crate::clock::{Instant, system_now};
 
 use http::request::Parts;
 use http::{Extensions, HeaderName, HeaderValue, Method, StatusCode};
@@ -522,7 +525,7 @@ use http::{Extensions, HeaderName, HeaderValue, Method, StatusCode};
 use crate::ajax::AJAX_HEADER;
 use crate::app::base::BasePath;
 use crate::app::panics;
-use crate::app::routes::{Routes, is_reserved};
+use crate::app::routes::{Routes, encoded_params_at, is_reserved};
 use crate::component::{ChangeKind, unescape};
 use crate::configure::Configure;
 use crate::current::is_credential;
@@ -1286,7 +1289,8 @@ pub trait ConnectionListener: Send + Sync + 'static {
 #[non_exhaustive]
 pub enum ConnectionEnd {
     /// The browser closed the page or went to another, or its connection broke, and it did not connect again within the
-    /// application's [`push_grace`](crate::AppBuilder::push_grace): the server cannot tell which.
+    /// application's [`push_grace`](crate::AppBuilder::push_grace), or within 2 seconds where the browser said that it left
+    /// the page.
     Left,
     /// Its session ended, or a login gave it a new key, under which its pages connect again.
     SessionEnded,
@@ -1311,6 +1315,28 @@ pub struct PageConnection {
     route: Arc<str>,
     topics: Arc<[Topic]>,
     socket: bool,
+    since: SystemTime,
+    opening: Arc<Opening>,
+}
+
+/// What a page's connection was opened with (#1880).
+pub(crate) struct Opening {
+    /// The page's parameters, URL-encoded, of the state its subscriptions were rendered with.
+    params: Option<String>,
+    types: SessionTypes,
+    data: KeptData,
+    client: Option<IpAddr>,
+}
+
+impl Opening {
+    pub(crate) fn new(params: Option<String>, (types, data): (SessionTypes, KeptData), client: Option<IpAddr>) -> Self {
+        Self {
+            params,
+            types,
+            data,
+            client,
+        }
+    }
 }
 
 impl PageConnection {
@@ -1321,6 +1347,7 @@ impl PageConnection {
         mounted: (TypeId, &'static str, Arc<str>),
         topics: Arc<[Topic]>,
         socket: bool,
+        opening: Opening,
     ) -> Self {
         let (type_id, name, route) = mounted;
         Self {
@@ -1331,6 +1358,8 @@ impl PageConnection {
             route,
             topics,
             socket,
+            since: system_now(),
+            opening: Arc::new(opening),
         }
     }
 
@@ -1359,6 +1388,42 @@ impl PageConnection {
         &self.route
     }
 
+    /// The page's parameters, those [`DataPage::params`] gives for its state: which room `/room/{id}` is. `None` when the
+    /// page is no `P`, or gives none, as one does by default whose parameters it needs only in its `init`.
+    ///
+    /// They are those of the state its subscriptions were rendered with: an event that changes the parameters and renders
+    /// no subscription again leaves them as they were.
+    pub fn params<P: DataPage>(&self) -> Option<P::Params> {
+        let params = self.opening.params.as_deref().filter(|_| self.is::<P>())?;
+        encoded_params_at(&self.route, params).ok()
+    }
+
+    /// What the page's session kept as the page connected, of the type `S` of the application
+    /// ([`AppBuilder::session`](crate::AppBuilder::session)) or of a module
+    /// ([`AppBuilder::module_session`](crate::AppBuilder::module_session)), decoded when asked; `None` for any other
+    /// type. What a request changes in the session later is not in it until the page connects again.
+    pub fn session_data<S: SessionData>(&self) -> Option<S> {
+        let owner = self.opening.types.owner::<S>().ok()?;
+        session::decode_data(self.opening.data.of(owner))
+    }
+
+    /// The address of the client, its [`ClientAddress`](crate::app::ClientAddress), as the page last connected; `None`
+    /// when the server's adapter gives none.
+    pub fn client_address(&self) -> Option<IpAddr> {
+        self.opening.client
+    }
+
+    /// When the page connected. Where a [`ConnectionListener`] hears the connections, one that comes back within the
+    /// application's [`push_grace`](crate::AppBuilder::push_grace) keeps the time it first did.
+    pub fn since(&self) -> SystemTime {
+        self.since
+    }
+
+    /// Takes the time of `before`, the same page's connection until now.
+    pub(crate) fn keep_since(&mut self, before: &Self) {
+        self.since = before.since;
+    }
+
     /// The topics the page subscribes to, sorted.
     pub fn topics(&self) -> &[Topic] {
         &self.topics
@@ -1383,6 +1448,7 @@ impl fmt::Debug for PageConnection {
             .field("route", &self.route)
             .field("topics", &self.topics)
             .field("over_socket", &self.socket)
+            .field("since", &self.since)
             .finish_non_exhaustive()
     }
 }
