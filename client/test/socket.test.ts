@@ -567,4 +567,15 @@ describe('the topics of the socket (#152)', () => {
 		expect(heard).toEqual(['/websocket/error']);
 		expect(sources).toHaveLength(1);
 	});
+
+	test('says that the page is left by a request of its own, where the socket asked for it (#1881)', async () => {
+		page(BOARD);
+		await settle();
+		socket().frame({ v: 1, events: true, leave: true });
+		window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+		expect(socket().closed).toBe(true);
+		expect(server.requests).toHaveLength(1);
+		expect(server.requests[0].url).toMatch(/^\/_bails\/push\?t=[^&]+$/);
+		expect(server.requests[0].init).toMatchObject({ method: 'POST', keepalive: true });
+	});
 });

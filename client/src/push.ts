@@ -91,6 +91,8 @@ export class PushConnection {
 	/** The failures since the connection was last open. */
 	#failures = 0;
 	#timer: ReturnType<typeof setTimeout> | undefined = undefined;
+	/** Whether the server asked, on the last connection, to be told when the page is left (#1881). */
+	#leave = false;
 	/** Whether the server ended the connection: it is not opened again until the tokens change. */
 	#ended = false;
 
@@ -166,6 +168,27 @@ export class PushConnection {
 		}
 		if (greeted) {
 			this.#tell(Topic.WEBSOCKET_CLOSED);
+		}
+	}
+
+	/**
+	 * The URL to send a `POST` to as the browser leaves the page (#1881), which tells the server that it is gone and did
+	 * not lose its connection; `null` when the server did not ask for it, or was told already.
+	 */
+	left(): string | null {
+		if (!this.#leave || this.#ended || this.#tokens.length === 0) {
+			return null;
+		}
+		this.#leave = false;
+		return `${this.#base}${PUSH_PATH}?${new URLSearchParams([[TOKEN_PARAM, this.#tokens[0]]])}`;
+	}
+
+	/** Opens again, after the longest wait, a connection the server refused with a push that ended it (#1882). */
+	again(): void {
+		if (this.#ended && this.#timer === undefined) {
+			this.#ended = false;
+			this.#failures = Math.ceil(Math.log2(LONGEST_WAIT / FIRST_WAIT));
+			this.#retry(false);
 		}
 	}
 
@@ -245,6 +268,11 @@ export class PushConnection {
 				this.#tell(Topic.PUSH_OPEN);
 			}
 		});
+		source.addEventListener('leave', () => {
+			if (this.#source === source) {
+				this.#leave = true;
+			}
+		});
 		source.addEventListener('message', (event: MessageEvent) => {
 			if (this.#source === source) {
 				if (typeof event.lastEventId === 'string' && event.lastEventId !== '') {
@@ -318,6 +346,7 @@ export class PushConnection {
 			this.#greeted = true;
 			this.#failures = 0;
 			this.#events = frame.events === true;
+			this.#leave = frame.leave === true;
 			this.#tell(Topic.WEBSOCKET_OPEN);
 		} else if ('push' in frame) {
 			if (typeof frame.id === 'string' && frame.id !== '') {

@@ -607,6 +607,13 @@ export class Client {
 		const hidden = (): void => {
 			this.#tabs?.pause();
 			this.#push?.close();
+			// The server need not wait for this page to come back, as for one whose connection broke (#1881).
+			const left = this.#push?.left();
+			if (left) {
+				void this.#environment
+					.fetch(left, { method: 'POST', credentials: 'same-origin', keepalive: true })
+					.catch(() => undefined);
+			}
 			this.#stopTimers();
 			this.#session.stop();
 		};
@@ -2130,6 +2137,11 @@ export class Client {
 		}
 		// A page that switched the session guard off does not follow the push of its session's end (#793).
 		if (push.sessionEnd === true && meta(this.#document, EXPIRY_META) === '') {
+			return;
+		}
+		if (push.refused === true && !mayLoadAgain(this.#environment.window)) {
+			console.error('Bails: the server refused the connection for pushes, so the page gets none');
+			this.#push?.again();
 			return;
 		}
 		this.#queue.push({ push, since: this.#editCount, socket });

@@ -72,6 +72,11 @@ impl Connection {
     }
 }
 
+/// Whether `event` has a name, as the one that asks the page to say when it is left (#1881), and so is no push.
+fn is_named(event: &str) -> bool {
+    event.lines().any(|line| line.starts_with("event:"))
+}
+
 /// A connection of server-sent events: its events as they come.
 pub(crate) struct Events {
     body: Pin<Box<Body>>,
@@ -87,6 +92,9 @@ impl Events {
         loop {
             let end = self.text.find("\n\n")?;
             let event: String = self.text.drain(..end + 2).collect();
+            if is_named(&event) {
+                continue;
+            }
             let mut id = None;
             let mut data: Option<String> = None;
             for line in event.lines() {
@@ -116,7 +124,7 @@ impl Events {
         events.pop();
         events
             .iter()
-            .any(|event| event.lines().any(|line| line.starts_with("data:")))
+            .any(|event| !is_named(event) && event.lines().any(|line| line.starts_with("data:")))
     }
 
     /// Reads what the body has now, without waiting; whether it brought anything or ended.
@@ -175,7 +183,8 @@ impl Tester {
     /// client opens it: when the page has elements subscribed to topics, with their tokens, the page's mark and the id
     /// of the last push the tester got, if any, so the server sends first what was pushed to the page since it began
     /// to render, or since that push (#139). [`receive`](Self::receive) waits for the pushes and applies them; when
-    /// the server no longer keeps one the page wanted, the first is one that reloads the page. A connection opened
+    /// the server no longer keeps one the page wanted, or the access rule refuses the page's connection, the first is one
+    /// that reloads the page. A connection opened
     /// before is closed first.
     ///
     /// When the application takes WebSockets (#14), and so the page has the `<meta name="bails-socket">` element, the

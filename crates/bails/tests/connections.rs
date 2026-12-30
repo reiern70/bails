@@ -9,15 +9,21 @@ use std::time::{Duration, SystemTime};
 use bails::access::{Access, AccessContext, AccessRule, Requested};
 use bails::app::PeerAddress;
 use bails::lifecycle::{ConnectionEnd, ConnectionListener, PageConnection};
-use bails::push::{Audience, MemoryPushBus, Push, Pusher, Timer, Topic, TopicOf};
+use bails::push::{
+    Audience, MemoryPushBus, PUSH_ATTRIBUTE, PUSH_PATH, Push, Pusher, TOKEN_PARAM, Timer, Topic, TopicOf,
+};
+use bails::socket::{Accepted, Outgoing, SOCKET_PATH, Upgrades};
 use bails::state::SESSION_COOKIE;
 use bails::{
-    App, AppBuilder, Component, ComponentExt, Container, Link, MemorySessionStore, Mode, Page, PageContext, Result,
-    SessionStore, template,
+    App, AppBuilder, Body, Component, ComponentExt, Container, Link, MemorySessionStore, Mode, Page, PageContext,
+    Result, SessionStore, template,
 };
 use bails_test::Tester;
+use http::{Method, Request, StatusCode};
+use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tower_service::Service;
 
 const CHAT: TopicOf<()> = TopicOf::new("chat");
 const TYPING: TopicOf<()> = TopicOf::new("typing");
@@ -176,6 +182,136 @@ async fn a_page_is_told_gone_only_once_it_did_not_come_back_within_the_grace_per
     drop(ana);
     assert_eq!(app.sweep_connections(), 0);
     assert_eq!(heard.take(), Vec::<String>::new(), "each ends once");
+}
+
+/// Says that the browser left `tester`'s page, as the client does, and gives the answer's status.
+async fn leave(app: &App, tester: &Tester) -> StatusCode {
+    let chat = tester.element("chat").unwrap();
+    let query = form_urlencoded::Serializer::new(String::new())
+        .append_pair(TOKEN_PARAM, chat.attribute(PUSH_ATTRIBUTE).unwrap())
+        .finish();
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(format!("{PUSH_PATH}?{query}"))
+        .header("host", "bails.test")
+        .header(
+            "cookie",
+            format!("{SESSION_COOKIE}={}", tester.cookie(SESSION_COOKIE).unwrap()),
+        )
+        .body(Body::empty())
+        .unwrap();
+    app.clone().call(request).await.unwrap().status()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_the_browser_left_is_told_gone_sooner_than_one_whose_connection_broke() {
+    let heard = Heard::default();
+    let bus = Arc::new(MemoryPushBus::new());
+    let sessions = Arc::new(MemorySessionStore::new());
+    let server = |heard: &Heard| {
+        builder(heard)
+            .secret([7; 32])
+            .push_bus(Arc::clone(&bus))
+            .session_store(Arc::clone(&sessions))
+            .build()
+    };
+    let app = server(&heard);
+    let other = server(&Heard::default());
+    app.set_timer(timer());
+    let _sweeping = tokio::spawn(app.sweeping().unwrap());
+    let sleep = |millis| tokio::time::sleep(Duration::from_millis(millis));
+
+    // One that broke is away already, and has its whole time.
+    let mut bea = opened(&app).await;
+    bea.connect().await;
+    bea.disconnect();
+    sleep(100).await;
+
+    // Whether the connection closes before the browser says that it left, or after; to this server or another.
+    for (first, server) in [(true, &app), (false, &app), (true, &other)] {
+        heard.take();
+        let mut ana = opened(&app).await;
+        ana.connect().await;
+        if first {
+            ana.disconnect();
+            sleep(50).await;
+            assert_eq!(leave(server, &ana).await, StatusCode::NO_CONTENT);
+        } else {
+            assert_eq!(leave(server, &ana).await, StatusCode::NO_CONTENT);
+            assert!(ana.is_connected(), "its connection is the browser's to close");
+            sleep(50).await;
+            ana.disconnect();
+        }
+        sleep(1900).await;
+        assert_eq!(heard.take(), [OPENED], "it may be loading again");
+        sleep(200).await;
+        assert_eq!(heard.take(), ["ended Left"]);
+    }
+    sleep(15_000).await;
+    assert_eq!(heard.take(), ["ended Left"], "the one that broke");
+
+    // A reload connects again: it was not gone, and has its whole time when it breaks later.
+    let mut ana = opened(&app).await;
+    ana.connect().await;
+    ana.disconnect();
+    leave(&app, &ana).await;
+    sleep(1000).await;
+    ana.connect().await;
+    sleep(20_000).await;
+    ana.disconnect();
+    sleep(10_000).await;
+    assert_eq!(heard.take(), [OPENED]);
+}
+
+#[tokio::test]
+async fn a_page_is_asked_to_say_when_it_is_left_only_where_a_listener_hears_it() {
+    let first = async |app: &App, socket: bool| {
+        let ana = opened(app).await;
+        let mut query = form_urlencoded::Serializer::new(String::new());
+        query.append_pair(
+            TOKEN_PARAM,
+            ana.element("chat").unwrap().attribute(PUSH_ATTRIBUTE).unwrap(),
+        );
+        let path = if socket { SOCKET_PATH } else { PUSH_PATH };
+        let mut request = Request::builder()
+            .uri(format!("{path}?{}", query.finish()))
+            .header("host", "bails.test")
+            .header("origin", "http://bails.test")
+            .header(
+                "cookie",
+                format!("{SESSION_COOKIE}={}", ana.cookie(SESSION_COOKIE).unwrap()),
+            );
+        if socket {
+            request = request.header("upgrade", "websocket").header("connection", "upgrade");
+        }
+        let mut request = request.body(Body::empty()).unwrap();
+        request.extensions_mut().insert(Upgrades);
+        let response = app.clone().call(request).await.unwrap();
+        if socket {
+            let mut socket = response.extensions().get::<Accepted>().unwrap().take().unwrap();
+            match socket.next().await {
+                Some(Outgoing::Text(text)) => text,
+                other => panic!("{other:?}"),
+            }
+        } else {
+            let mut body = response.into_body();
+            let frame = body.frame().await.unwrap().unwrap().into_data().unwrap();
+            String::from_utf8(frame.to_vec()).unwrap()
+        }
+    };
+    let heard = builder(&Heard::default()).websockets().build();
+    assert_eq!(first(&heard, false).await, "event: leave\ndata: 1\n\n");
+    assert_eq!(first(&heard, true).await, r#"{"v":1,"events":true,"leave":true}"#);
+    let short = builder(&Heard::default()).push_grace(Duration::from_secs(1)).build();
+    assert_eq!(first(&short, false).await, ":\n\n", "it is gone as soon by itself");
+    let none = App::builder()
+        .mount::<RoomPage>("/room")
+        .mode(Mode::Development)
+        .session::<Visit>()
+        .websockets()
+        .build();
+    assert_eq!(first(&none, false).await, ":\n\n");
+    assert_eq!(first(&none, true).await, r#"{"v":1,"events":true}"#);
 }
 
 #[tokio::test(start_paused = true)]

@@ -1901,10 +1901,12 @@ impl AppBuilder {
         self
     }
 
-    /// How long a page whose connection broke, or was closed, may take to connect again before the
+    /// How long a page whose connection broke may take to connect again before the
     /// [connection listeners](Self::connection_listener) hear that it left (#1596), 15 seconds by default: a page that
-    /// reloads or changes its topics, or whose network fails for a moment, is not told gone. The client tries again
-    /// after about a second, and waits longer after each failure. With zero, every break is told at once.
+    /// changes its topics, or whose network fails for a moment, is not told gone. The client tries again after about a
+    /// second, and waits longer after each failure. A page the browser left says so as it goes (#1881), and has 2
+    /// seconds, or this time when it is shorter, so one that reloads is not told gone either. With zero, every break is
+    /// told at once.
     pub fn push_grace(mut self, grace: Duration) -> Self {
         self.push.grace = grace;
         self

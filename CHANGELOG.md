@@ -178,6 +178,12 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   event `push` on a component that subscribes to topics logs a warning, as it never runs.
 - A `PageConnection` tells who it is, where and since when (#1880): `session_data::<S>()`, what the session kept as the page
   connected; `params::<P>()`, the page's parameters, so which room `/room/{id}` is; `client_address()`; and `since()`.
+- A page the browser left for another, or closed, is told gone to a `ConnectionListener` within some 2 seconds (#1881), no
+  longer after the `push_grace`, which stays for a connection that broke: the page says that it goes. A user who clicks
+  through three pages is no longer on all three. The client asks nothing more where no listener hears the connections.
+- A page whose connection for pushes the access rule refuses, as after `Pusher::end_session`, goes to sign in without an
+  error in the browser's console (#1882): the connection opens, says so and ends, where it was answered `403`. To do:
+  nothing, unless a test or a script reads that `403`.
 
 ## 0.2.0 (2026-12-26)
 
