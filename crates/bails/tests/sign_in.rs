@@ -8,10 +8,10 @@ use bails::access::{Access, AccessContext, AccessRule};
 use bails::app::PeerAddress;
 use bails::https::Https;
 use bails::session::SIGN_IN_COOKIE;
-use bails::sign_in::{Credentials, SignInLimit, SignInPanel, SignInState, SignOut, SignedOutPage};
+use bails::sign_in::{Checked, Credentials, SignInLimit, SignInPanel, SignInState, SignOut, SignedOutPage};
 use bails::state::SESSION_COOKIE;
 use bails::{
-    App, AppBuilder, BoxFuture, Component, DataPage, Error, ErrorKind, EventContext, Label, Loaded, Mode, Page,
+    App, AppBuilder, BoxFuture, Component, DataPage, Error, ErrorKind, EventContext, Label, Link, Loaded, Mode, Page,
     PageContext, Result, SignInStore, SignedIn, Texts, TokenHash, lens, template,
 };
 use bails_test::{StatusCode, Tester};
@@ -25,6 +25,8 @@ const LIMITED: &str = "Too many attempts. Wait a while before you try again.";
 struct Visit {
     user: Option<String>,
     basket: u32,
+    /// Who gave the right password and owes a code, and whether they asked to stay signed in.
+    owes: Option<(String, bool)>,
 }
 
 /// How a test's sign-in page is.
@@ -384,4 +386,162 @@ async fn the_texts_are_in_the_pages_language_and_the_applications_own_win() {
         tester.assert_contains(name);
         tester.assert_text("sign-in:form:send:text", send);
     }
+}
+
+/// A check with a second step (#1873), for «ana»; «bruno» signs in with the password alone.
+fn check_first<'a>(sent: &'a Credentials, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, Result<Checked>> {
+    Box::pin(async move {
+        if sent.password != "open sesame" {
+            return Ok(Checked::Refused);
+        }
+        if sent.name == "bruno" {
+            cx.session::<Visit>()?.user = Some(sent.name.clone());
+            return Ok(Checked::SignedIn(sent.name.clone()));
+        }
+        cx.session::<Visit>()?.owes = Some((sent.name.clone(), sent.stay));
+        cx.redirect::<CodePage>(())?;
+        Ok(Checked::Owes)
+    })
+}
+
+struct FirstPage;
+
+impl Page for FirstPage {
+    type Params = ();
+    type State = State;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<State> {
+        Ok(State::default())
+    }
+
+    fn build(_state: &State) -> Box<dyn Component<State>> {
+        Box::new(SignInView {
+            sign_in: SignInPanel::new(lens!(State => sign_in), check_first).stay_signed_in(),
+        })
+    }
+}
+
+/// Asks for the code: its link stands for the right one.
+struct CodePage;
+
+impl Page for CodePage {
+    type Params = ();
+    type State = ();
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn build(_state: &()) -> Box<dyn Component<()>> {
+        let right = |cx: &mut EventContext<'_>| -> Result<()> {
+            let Some((user, stay)) = cx.session::<Visit>()?.owes.take() else {
+                return Ok(());
+            };
+            cx.session::<Visit>()?.user = Some(user.clone());
+            cx.renew_session_for(&user);
+            if stay {
+                cx.stay_signed_in(&user);
+            }
+            if !cx.continue_to_destination() {
+                cx.redirect_home()?;
+            }
+            Ok(())
+        };
+        Box::new(CodeView {
+            right: Link::new(move |_: &mut (), cx| {
+                if let Err(error) = right(cx) {
+                    cx.fail(error);
+                }
+            }),
+        })
+    }
+}
+
+#[template("templates/code_page.html")]
+struct CodeView;
+
+struct SecretPage;
+
+impl Page for SecretPage {
+    type Params = ();
+    type State = ();
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn build(_state: &()) -> Box<dyn Component<()>> {
+        Box::new(SecretView)
+    }
+}
+
+#[template("templates/secret_page.html")]
+struct SecretView;
+
+struct SignedInAlone;
+
+impl AccessRule for SignedInAlone {
+    type Need = ();
+
+    fn page(&self, cx: &AccessContext<'_>) -> Access {
+        let signed_in = cx.session::<Visit>().is_ok_and(|visit| visit.user.is_some());
+        match cx.route() {
+            "/code" | "/sign-in" => Access::Allow,
+            _ => Access::for_user(signed_in, || true),
+        }
+    }
+}
+
+fn app_of_two_steps(shelf: &Shelf) -> App {
+    App::builder()
+        .mode(Mode::Development)
+        .session::<Visit>()
+        .mount::<SecretPage>("/secret")
+        .mount::<FirstPage>("/sign-in")
+        .mount::<CodePage>("/code")
+        .sign_in_page::<FirstPage>(())
+        .sign_in_store(shelf.clone(), LASTS)
+        .access_rule(SignedInAlone)
+        .build()
+}
+
+#[tokio::test]
+async fn a_check_that_is_owed_something_sends_the_browser_where_it_says_and_signs_nobody_in() {
+    for (javascript, stay) in [(true, true), (true, false), (false, true)] {
+        let shelf = Shelf::default();
+        let mut tester = Tester::new(app_of_two_steps(&shelf));
+        tester.set_javascript(javascript);
+        tester.get("/secret").await;
+        assert_eq!(tester.url(), "/sign-in");
+        let before = tester.cookie(SESSION_COOKIE).map(str::to_owned);
+        let form = tester
+            .form("sign-in:form")
+            .fill("name", "ana")
+            .fill("password", "open sesame");
+        form.check("staying:stay", stay).submit_with("send").await;
+        assert!(tester.url().starts_with("/code"), "{}", tester.url());
+        let owing = tester.cookie(SESSION_COOKIE).map(str::to_owned);
+        assert_ne!(owing, before);
+        assert!(shelf.users().is_empty());
+
+        // The password alone opens nothing.
+        tester.get("/secret").await;
+        assert_eq!(tester.url(), "/sign-in");
+
+        tester.start::<CodePage>(()).await;
+        tester.click("right").await;
+        assert!(tester.url().starts_with("/secret"), "{}", tester.url());
+        assert_ne!(tester.cookie(SESSION_COOKIE).map(str::to_owned), owing);
+        assert_eq!(shelf.users().len(), usize::from(stay));
+    }
+}
+
+#[tokio::test]
+async fn a_check_with_a_second_step_signs_in_and_refuses_as_one_without() {
+    let mut tester = Tester::new(app_of_two_steps(&Shelf::default()));
+    tester.get("/secret").await;
+    send(&mut tester, "ana", "guess").await;
+    said(&tester, &[REFUSED]);
+    send(&mut tester, "bruno", "open sesame").await;
+    assert!(tester.url().starts_with("/secret"), "{}", tester.url());
 }

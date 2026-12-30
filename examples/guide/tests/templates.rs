@@ -25,6 +25,7 @@ fn shown(page: &str) -> usize {
 #[test]
 fn the_templates_shown_are_the_files() {
     assert_eq!(shown("converting-an-application.md"), 3);
+    assert_eq!(shown("crud.md"), 1);
     assert_eq!(shown("forms.md"), 1);
     assert_eq!(shown("migrating-from-wicket.md"), 1);
     assert_eq!(shown("reusing-components.md"), 5);
@@ -35,7 +36,12 @@ fn the_templates_shown_are_the_files() {
 /// The blocks of `docs/converting-an-application.md` in `language`, each with the name its first line gives it between
 /// `before` and `after`.
 fn blocks(language: &str, before: &str, after: &str) -> Vec<(String, String)> {
-    let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/converting-an-application.md");
+    blocks_of("converting-an-application.md", language, before, after)
+}
+
+/// The same of `page`.
+fn blocks_of(page: &str, language: &str, before: &str, after: &str) -> Vec<(String, String)> {
+    let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs").join(page);
     let page = fs::read_to_string(page).unwrap();
     let (start, end) = (format!("```{language}\n{before}"), format!("{after}\n"));
     let blocks = page.split(&start).skip(1);
@@ -45,8 +51,9 @@ fn blocks(language: &str, before: &str, after: &str) -> Vec<(String, String)> {
 
 #[test]
 fn the_texts_shown_are_the_files() {
-    let texts = blocks("ftl", "# ", "");
-    assert_eq!(texts.len(), 2);
+    let mut texts = blocks("ftl", "# ", "");
+    texts.extend(blocks_of("crud.md", "ftl", "# ", ""));
+    assert_eq!(texts.len(), 3);
     for (name, text) in texts {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(&name);
         assert_eq!(text, fs::read_to_string(file).unwrap(), "{name}");

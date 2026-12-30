@@ -197,7 +197,7 @@ impl SignIns {
         let Some(signed_in) = self.store.sign_in(&token, &next.hash, self.ttl).await? else {
             return Ok(Answered::always(Change::Remove));
         };
-        session.data = Some(signed_in.session);
+        session.set_own_data(signed_in.session);
         session.renew_for(&signed_in.user);
         Ok(Answered::always(Change::Set(next)))
     }

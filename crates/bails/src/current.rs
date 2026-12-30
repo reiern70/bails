@@ -463,6 +463,20 @@ impl CurrentRequest {
         &self.exchange().locale
     }
 
+    /// The application that answers the request, for what it does beyond it, as
+    /// [`App::end_session`](crate::App::end_session) (#1876).
+    pub fn app(&self) -> crate::App {
+        crate::App::of(Arc::clone(&self.0.app))
+    }
+
+    /// The key of the request's session, as [`PageContext::session_key`](crate::PageContext::session_key) gives it
+    /// (#1876): `None` when the request brings no session and makes none.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) while a guard or a view of the session lives.
+    pub fn session_key(&self) -> Result<Option<crate::SessionKey>> {
+        self.exchange().session.key_beside_guards()
+    }
+
     /// How the application runs.
     pub fn mode(&self) -> Mode {
         self.0.app.mode

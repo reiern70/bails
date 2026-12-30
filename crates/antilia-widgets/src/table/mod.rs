@@ -57,10 +57,10 @@ use bails::hooks::{HookContext, KeptRow, Presence, RowHooks, RowPresence};
 use bails::markup::Node;
 use bails::path::find_each;
 use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic, TopicOf};
-use bails::table::last_page;
+use bails::table::{TagAttributes, last_page};
 use bails::{
     Announcement, Answer, Args, BoxFuture, Child, Component, ComponentPath, Download, EachChild, Error, ErrorKind,
-    Event, EventContext, Head, HtmlWriter, Keyed, Lens, Markup, Model, NamedRef, PageContext, Params, Reach,
+    Event, EventContext, Head, HtmlWriter, Keyed, Lens, Markup, Mode, Model, NamedRef, PageContext, Params, Reach,
     RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
@@ -251,6 +251,12 @@ type Actions<S, R> = Vec<(Cow<'static, str>, Box<ActionHandler<S, R>>)>;
 
 /// What [`AntiliaTable::on_not_found_action`] runs.
 type NotFoundHandler<S, R> = dyn Fn(&mut S, &str, &str, Option<&R>, &mut EventContext<'_>) + Send + Sync;
+
+/// What [`AntiliaTable::row_attributes`] asks of each row.
+type RowAttributesFn<R> = dyn Fn(&R) -> TagAttributes + Send + Sync;
+
+/// What [`AntiliaTable::withhold`] adds to the actions of a row.
+type WithheldFn<R> = dyn Fn(&R, RowActions) -> RowActions + Send + Sync;
 
 /// What [`AntiliaTable::row_actions`] asks of each row.
 type RowActionsFn<R> = dyn Fn(&R) -> RowActions + Send + Sync;
@@ -1049,6 +1055,8 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     actions: Actions<S, R>,
     not_found: Option<Box<NotFoundHandler<S, R>>>,
     row_actions: Option<Box<RowActionsFn<R>>>,
+    /// What a component adds to the actions of a row, besides those of `row_actions`.
+    withheld: Option<Box<WithheldFn<R>>>,
     confirmations: Vec<(Cow<'static, str>, Confirmation<R>)>,
     look: WidgetLook<S>,
     navigating: Navigating<S>,
@@ -1061,6 +1069,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     toolbars: Vec<PageToolbar<S>>,
     json: Option<json::Json<R, F>>,
     row_hooks: RowHooks<S, R>,
+    row_attributes: Option<Box<RowAttributesFn<R>>>,
 }
 
 impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
@@ -1081,6 +1090,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             actions: Vec::new(),
             not_found: None,
             row_actions: None,
+            withheld: None,
             confirmations: Vec::new(),
             look: WidgetLook::default(),
             navigating: Navigating::default(),
@@ -1093,6 +1103,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             toolbars: Vec::new(),
             json: None,
             row_hooks: RowHooks::default(),
+            row_attributes: None,
         }
     }
 }
@@ -1125,6 +1136,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             actions: self.actions,
             not_found: self.not_found,
             row_actions: self.row_actions,
+            withheld: self.withheld,
             confirmations: self.confirmations,
             look: self.look,
             navigating: self.navigating,
@@ -1137,6 +1149,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             toolbars: self.toolbars,
             json: self.json,
             row_hooks: self.row_hooks,
+            row_attributes: self.row_attributes,
         }
     }
 
@@ -1584,6 +1597,25 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
+    /// The same table, whose rows' `<tr>`s have the classes and attributes `attributes` gives for them, after those of the
+    /// look (#1839), as a [`DataTable`](bails::table::DataTable::row_attributes)'s: that of a message that failed, say.
+    ///
+    /// ```
+    /// # use antilia_widgets::table::AntiliaTable;
+    /// use bails::table::TagAttributes;
+    /// # struct Message { failed: bool }
+    /// # fn of<S: 'static, F>(table: AntiliaTable<S, Message, F>) -> AntiliaTable<S, Message, F> {
+    /// table.row_attributes(|message: &Message| TagAttributes::new().class_when("failed", message.failed))
+    /// # }
+    /// ```
+    ///
+    /// A table whose rows are [read as JSON](Self::json_rows) renders an error with it: the data table module fills their
+    /// cells alone.
+    pub fn row_attributes(mut self, attributes: impl Fn(&R) -> TagAttributes + Send + Sync + 'static) -> Self {
+        self.row_attributes = Some(Box::new(attributes));
+        self
+    }
+
     /// The same table, whose rows are JSON (#455), which the data table module of Advanced Widgets fills: the table
     /// writes a template of a row, made of its columns' templates, and its page's rows from it, as the module fills
     /// them; the module fetches the rows again from the table's resource `rows` when their page is shown, or as often
@@ -1668,10 +1700,22 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
 
     /// The actions left out of `row` and disabled on it.
     fn actions_of(&self, row: &R) -> RowActions {
-        self.row_actions
+        let actions = self
+            .row_actions
             .as_ref()
             .map(|actions| actions(row))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        match &self.withheld {
+            Some(withheld) => withheld(row, actions),
+            None => actions,
+        }
+    }
+
+    /// The same table, whose actions of a row are those `withheld` makes of its [`row_actions`](Self::row_actions): a
+    /// component's own, which that then leaves alone.
+    pub(crate) fn withhold(mut self, withheld: impl Fn(&R, RowActions) -> RowActions + Send + Sync + 'static) -> Self {
+        self.withheld = Some(Box::new(withheld));
+        self
     }
 }
 
@@ -3773,6 +3817,45 @@ where
         Box::new(CellRows { table: self, markup })
     }
 
+    /// In development, refuses a template of `cells` that takes a value the rows do not have, as `values`, the first
+    /// one's, tells: its cells would be empty without a word (#1825). A column with a field that is not in `values`, as
+    /// one `serde` renames, flattens or skips, is not checked: its rows have names it does not tell.
+    fn check_placeholders(&self, cells: &[Cells<'_, R>], values: &Value, cx: &RenderContext<'_>) -> Result<()> {
+        let Some(row) = values.as_object().filter(|_| cx.mode() == Mode::Development) else {
+            return Ok(());
+        };
+        for cells in cells {
+            let Some((markup, column)) = cells.header else {
+                continue;
+            };
+            let names = column.fields().names();
+            if column.bar().is_some()
+                || self.component_of(markup.id()).is_some()
+                || !names.iter().all(|name| row.contains_key(*name))
+            {
+                continue;
+            }
+            let unknown = template::paths(&cells.source)
+                .into_iter()
+                .find(|path| !row.contains_key(path.split('.').next().unwrap_or_default()));
+            if let Some(path) = unknown {
+                let fields: Vec<&str> = row.keys().map(String::as_str).collect();
+                return Err(Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "the column `{}` of the table, at {}, shows `{path}`, which its rows do not have: the column \
+                         uses `{}`, and a row has `{}`",
+                        markup.id(),
+                        markup.location(),
+                        names.join("`, `"),
+                        fields.join("`, `"),
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Writes `rows` from the index `from`, each with its id, its key, its number and its cells, its templates filled
     /// with its data.
     #[allow(clippy::too_many_arguments)]
@@ -3824,6 +3907,9 @@ where
                     format!("the row `{key}` of the table does not serialize: {error}"),
                 )
             })?;
+            if index == from {
+                self.check_placeholders(cells, &values, cx)?;
+            }
             let meta = json!({ "key": key, "number": number, "selected": is_selected });
             let parity = if index % 2 == 0 {
                 Part::TABLE_ROW_EVEN
@@ -3841,7 +3927,10 @@ where
             body.attribute("id", &format!("{id}-row-{key}"));
             body.attribute("data-key", &key);
             body.attribute("data-number", &number.to_string());
-            body.attribute("class", classes.trim());
+            match &self.row_attributes {
+                Some(attributes) => attributes(row).write_row(classes.trim(), &mut body)?,
+                None => body.attribute("class", classes.trim()),
+            }
             body.markup(">");
             if self.selection != Selection::None {
                 body.markup("<td class=\"ant-data-table-selection\"><input type=\"checkbox\"");
@@ -3968,6 +4057,12 @@ where
                  or both paged",
             ));
         }
+        if self.row_attributes.is_some() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                "a table of JSON rows has `row_attributes`, which the data table module does not write",
+            ));
+        }
         let mut row = HtmlWriter::new();
         row.markup("<tr>");
         if self.selection != Selection::None {
@@ -4032,6 +4127,9 @@ where
                 .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
                 .saturating_add(1);
             let entry = self.entry(shown, number, selected(shown), &|key| cx.text(key))?;
+            if index == 0 {
+                self.check_placeholders(cells, &entry.data, cx)?;
+            }
             let element = format!("{id}-row-{}", entry.key);
             let link = |action: &str| cx.link_url(&link_event(action, Some(&entry.key)));
             body.push_str(&json::fill(

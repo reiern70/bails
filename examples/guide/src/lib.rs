@@ -6,6 +6,11 @@
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/converting-an-application.md"))]
 pub mod converting_an_application {}
 
+/// `docs/crud.md`.
+#[cfg(doctest)]
+#[doc = include_str!(concat!(env!("OUT_DIR"), "/crud.md"))]
+pub mod crud {}
+
 /// `docs/deploying.md`.
 #[cfg(doctest)]
 #[doc = include_str!(concat!(env!("OUT_DIR"), "/deploying.md"))]

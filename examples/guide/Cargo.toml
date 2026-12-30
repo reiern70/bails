@@ -10,6 +10,7 @@ publish.workspace = true
 
 # What the pages' code uses.
 [dev-dependencies]
+antilia-widgets.workspace = true
 argon2 = "0.6"
 axum.workspace = true
 bails.workspace = true
@@ -18,7 +19,9 @@ bails-sqlx = { workspace = true, features = ["sqlite"] }
 bails-convert = { path = "../../crates/bails-convert" }
 bails-test.workspace = true
 base64.workspace = true
+chrono.workspace = true
 hmac.workspace = true
+rust_decimal = { workspace = true, features = ["serde-with-str"] }
 serde.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["derive", "sqlite"] }

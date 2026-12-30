@@ -6,9 +6,7 @@ use std::time::Duration;
 
 use http::{HeaderMap, HeaderValue};
 
-use super::{
-    Read, Record, Replaced, SESSION_FORMAT, SessionData, SessionType, Sessions, decode_data, millis, now_millis,
-};
+use super::{Read, Record, Replaced, SESSION_FORMAT, SessionData, Sessions, decode_data, millis, now_millis};
 use crate::state::cookie;
 use crate::{ErrorKind, Result, SessionId};
 
@@ -62,7 +60,7 @@ impl Sessions {
         headers: &HeaderMap,
         renewal: SessionRenewal,
     ) -> Result<Option<ReadSession<S>>> {
-        SessionType::check::<S>(self.ty)?;
+        let owner = self.types.owner::<S>()?;
         let Some(sent) = self.sent(headers) else {
             return Ok(None);
         };
@@ -83,7 +81,7 @@ impl Sessions {
             }
             Read::Known(..) | Read::Unreadable(_) => return Ok(None),
         };
-        let Some(data) = decode_data(record.data.as_deref()) else {
+        let Some(data) = decode_data(record.data.of(owner)) else {
             tracing::debug!("the session's data no longer fits its type, so it is not read");
             return Ok(None);
         };
