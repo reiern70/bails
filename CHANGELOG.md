@@ -128,6 +128,18 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   would not read whole does not compile.
 - `bails::format` writes a moment in a time zone, `DateTime::in_zone(moment, &zone)`, and `Arg::in_zone` gives it to a
   text; and a month with its year, `Month`: «December 2026», «diciembre de 2026» (#1872).
+- The check of a `SignInPanel` can answer that the password is right and something is still owed (#1873), as a code, a new
+  password or terms to accept: it redirects to the page of that step and gives `Checked::Owes`, and nobody is signed in
+  until that page does it. `Credentials::stay` tells that page whether the user asked to stay signed in. To do: nothing,
+  as a check may still give `Option<String>`.
+- `AppBuilder::module_session::<S>("name")` keeps a type of a module's own in the session (#1875), beside the
+  application's and the other modules', read and changed as those: `cx.session::<S>()`. Bails writes **session format 7**
+  for it, which 0.2.0 does not read. To do, only where servers of both versions run at once: deploy first with
+  `session_format(6)`, then without; `docs/hosting.md` says how.
+- `App::end_session(&key)` ends the session of another user (#1876), as an administrator does: it is gone from the store,
+  with its pages' states, and its open pages load again at once, on every server. A handler has the application from
+  `current::request()`'s `app()`. `AccessContext::session_key` and `current::request()`'s `session_key` give the key too.
+  To do, for a `SessionStore` of your own: write its `find`, without which `end_session` answers an error.
 
 ## 0.2.0 (2026-12-26)
 

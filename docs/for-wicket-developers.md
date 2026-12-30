@@ -1112,7 +1112,7 @@ let app = App::builder().session_listener(Live::default()).build();
 |---|---|
 | `ISessionListener.onCreated` | `created`, once the store keeps the session: a visitor who keeps nothing in it is never told of |
 | None | `renewed`, when a login gives a kept session a new id, and `language_changed` |
-| `ISessionListener.onUnbound(sessionId)` | `ended`, with the session's key, never its id, and a `SessionEnd`: `Logout`, `Expired`, `Evicted` or `Unreadable` |
+| `ISessionListener.onUnbound(sessionId)` | `ended`, with the session's key, never its id, and a `SessionEnd`: `Logout`, `Expired`, `Evicted`, `Revoked` or `Unreadable` |
 | `IApplicationListener.onAfterInitialized` | `started`, at the end of `AppBuilder::build` |
 | `IApplicationListener.onBeforeDestroyed` | `stopping`, run once by `App::stop().await`, each within `AppBuilder::stop_timeout` |
 

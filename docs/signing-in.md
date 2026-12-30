@@ -272,6 +272,9 @@ impl DataPage for DeskPage {
 `end_session` drops the session with all it kept, and the states of its pages, so the back button shows nothing that
 works.
 
+An administrator ends the session of another with `App::end_session` and the session's key, such as the one of
+`PageConnection::session_key`: that user's open pages load again at once, and the rule sends them to sign in.
+
 Whether a record is the user's own is for the page to say, which knows the record: `DataPage::access` is given the
 page's parameters, and is asked before the rule.
 
@@ -346,6 +349,9 @@ async fn only_a_manager_closes_the_desk() {
 - **Serve it over HTTPS**, or the password crosses the network in clear: see [Deploying](deploying.md).
 - Since 0.2.0 there is a panel that does this page's work, `bails::sign_in::SignInPanel`, with a limit of the attempts,
   a «stay signed in» and its texts in four languages.
+- **A second step**, as a code after the password: the panel's check gives `Checked::Owes` and redirects to the page that
+  asks for it, which signs the user in. The documentation of
+  [`bails::sign_in`](https://docs.rs/bails/latest/bails/sign_in/) shows both.
 - The documentation of [`bails::access`](https://docs.rs/bails/latest/bails/access/) and of
   [`bails::session`](https://docs.rs/bails/latest/bails/session/) has the rest. An application behind the sign-in of
   another shows how in [One sign-in](migrating-from-wicket.md#one-sign-in).

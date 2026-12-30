@@ -1,6 +1,7 @@
 //! Values kept by session, in the order they expire (#1009).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Bound;
 
 use crate::clock::Instant;
 use crate::state::SessionId;
@@ -49,6 +50,12 @@ impl<V> ByExpiry<V> {
     /// How many have not expired: it walks those that have.
     pub(super) fn live(&self, now: Instant) -> usize {
         self.len() - self.order.range(..=(now, u64::MAX)).count()
+    }
+
+    /// Those that have not expired.
+    pub(super) fn living(&self, now: Instant) -> Vec<SessionId> {
+        let after = (Bound::Excluded((now, u64::MAX)), Bound::Unbounded);
+        self.order.range(after).map(|(_, id)| id.clone()).collect()
     }
 
     pub(super) fn get(&self, id: &SessionId) -> Option<(&V, Instant)> {
