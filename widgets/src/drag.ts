@@ -116,9 +116,9 @@ document.addEventListener('drop', (event) => {
 	if (place.getAttribute(DROP) === 'beside') {
 		fields['side'] = sideOf(place, event)[0];
 	}
-	const onto = place.getAttribute(ONTO);
-	if (onto !== null) {
-		fields['onto'] = onto;
+	const branch = place.getAttribute(ONTO);
+	if (branch !== null) {
+		fields['onto'] = branch;
 	}
 	end();
 	window.Bails?.fire(place, EVENT, fields);
