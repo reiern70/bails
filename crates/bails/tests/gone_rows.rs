@@ -73,6 +73,7 @@ impl DataPage for ShapesPage {
                     cx.add_path("shapes:rows:42:name");
                 });
             }),
+            focus: Link::new(|_: &mut View, cx| cx.focus_path("shapes:rows:42")),
             typo: Link::new(|_: &mut View, cx| named(cx, |cx| cx.add_path("shapes:row:42"))),
         })
     }
@@ -109,6 +110,16 @@ async fn a_row_that_is_gone_is_left_out_and_the_rest_is_updated() {
             assert_eq!(tester.ajax_answer().expect("an Ajax answer").updates.len(), 1, "{link}");
         }
     }
+}
+
+#[tokio::test]
+async fn a_row_takes_the_focus_by_its_path() {
+    let mut tester = opened(&[7, 42], &[]).await;
+    tester.click("focus").await;
+    tester.assert_status(StatusCode::OK).assert_focus("shapes:rows:42");
+    let row = tester.element("shapes:rows:42").expect("the row");
+    let focus = tester.ajax_answer().expect("an Ajax answer").focus.clone();
+    assert_eq!(row.attribute("id"), focus.as_deref());
 }
 
 #[tokio::test]

@@ -3821,7 +3821,8 @@ async fn a_border_folds_the_markup_of_the_page_whose_components_then_take_no_eve
         .assert_invisible("bag:items")
         .assert_invisible("bag:put")
         .assert_contains("<div class=\"panels-demo__box-body\"></div>");
-    assert_eq!(click_by_hand(&tester, &put).await, StatusCode::FORBIDDEN);
+    // The click of a folded button puts nothing in the bag: its answer is the page as it is now (#1851).
+    assert_eq!(click_by_hand(&tester, &put).await, StatusCode::OK);
 
     tester.click("bag:fold").await;
     tester.assert_text("bag:items", "One T-shirt");

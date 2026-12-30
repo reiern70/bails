@@ -3,11 +3,12 @@
 
 mod common;
 
+use bails::format::Number;
 use bails::{
-    Child, Component, ComponentExt, Constant, Container, Label, Link, ListView, Mode, TrustedHtml, TrustedLabel,
-    template,
+    Child, Component, ComponentExt, ComponentPath, Constant, Container, Label, Link, ListView, Markup, Mode,
+    RenderContext, TrustedHtml, TrustedLabel, template,
 };
-use common::{render, render_at};
+use common::{Urls, render, render_at};
 
 #[derive(Default)]
 struct Shop {
@@ -42,6 +43,52 @@ fn a_label_escapes_its_text() {
         html.contains(r#"<span class="count">&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; co</span>"#),
         "{html}"
     );
+}
+
+/// A panel without ids.
+#[template("templates/hint.html")]
+struct HintView;
+
+#[test]
+fn a_panel_given_as_the_children_of_an_element_is_an_error_in_development() {
+    let view = CounterView {
+        count: Container::new(HintView),
+        increment: Link::new(|_: &mut Shop, _| {}).with_children(CounterView {
+            count: Label::new(|shop: &Shop| shop.count),
+            increment: Container::empty(),
+        }),
+    };
+    let mut cx = RenderContext::new(ComponentPath::root(), Mode::Development, &Urls);
+    let error = view.render(Markup::empty(), &Shop::default(), &mut cx).unwrap_err();
+    assert!(
+        error
+            .message()
+            .starts_with("the component at `count` got the struct of a template as its children, at "),
+        "{error}"
+    );
+
+    let html = without_newlines(render(&view, &Shop::default(), Mode::Production));
+    assert!(html.contains(r#"<span class="count">"#), "{html}");
+}
+
+#[test]
+fn an_optional_label_shows_nothing_for_none() {
+    let view = CounterView {
+        count: Label::optional(|shop: &Shop| shop.open.then_some(Number::from(shop.count))),
+        increment: Label::optional(|shop: &Shop| shop.items.first().map(|(name, _)| name.clone())).multi_line(),
+    };
+    let mut shop = Shop {
+        count: 7,
+        items: vec![("a & b".into(), 1)],
+        ..Shop::default()
+    };
+    let html = render(&view, &shop, Mode::Production);
+    assert!(html.contains(r#"<span class="count"></span>"#), "{html}");
+    assert!(html.contains("<p>a &amp; b</p>"), "{html}");
+
+    shop.open = true;
+    let html = render(&view, &shop, Mode::Production);
+    assert!(html.contains(r#"<span class="count">7</span>"#), "{html}");
 }
 
 #[test]

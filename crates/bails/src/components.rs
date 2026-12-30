@@ -210,8 +210,40 @@ where
     }
 }
 
+impl Label<()> {
+    /// A label of a value that may be missing (#1853): `None` shows nothing, and `Some` what [`new`](Self::new) shows
+    /// for the value, any [`LabelValue`].
+    ///
+    /// ```
+    /// # use bails::{Label, format::DateTime};
+    /// # struct Setting { updated: Option<DateTime> }
+    /// let updated = Label::optional(|setting: &Setting| setting.updated.clone());
+    /// ```
+    pub fn optional<S, M, T>(model: M) -> Label<impl Model<S, Value = impl LabelValue>>
+    where
+        M: Model<S, Value = Option<T>>,
+        T: LabelValue,
+    {
+        Label::new(move |state: &S| Optional(model.get(state)))
+    }
+}
+
+/// The value of a [`Label::optional`]: `Option` itself cannot be a [`LabelValue`] beside every type with [`Display`].
+struct Optional<T>(Option<T>);
+
+impl<T: LabelValue> LabelValue for Optional<T> {
+    fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
+        self.0.map_or_else(|| Ok(String::new()), |value| value.into_label(cx))
+    }
+}
+
 /// What a [`Label`] shows: a value with [`Display`], as it writes itself; a [`Text`], in the page's language (#243);
 /// or a [`Number`], a [`Date`] or a [`DateTime`], in the page's locale (#244).
+#[diagnostic::on_unimplemented(
+    message = "a label cannot show a `{Self}`",
+    note = "a label shows a value with `Display`, a `Text`, or a number, date or time of `format`",
+    note = "for an `Option` of one of them, use `Label::optional`"
+)]
 pub trait LabelValue {
     /// The text to show, not yet escaped; an error when it is a [`Text`] that cannot be found or formatted.
     fn into_label(self, cx: &RenderContext<'_>) -> Result<String>;
@@ -806,7 +838,8 @@ impl<S, C: Children<S>> Component<S> for PageLink<S, C> {
 /// come and go. Keys must therefore show as path segments: numbers, or ids of letters, digits, `_` and `-`.
 ///
 /// The list itself writes no element, only its rows: to update a list by Ajax (#10), update a [`Container`] around it.
-/// Each row's element writes its markup id, `bails-rows:42`, so an update keeps what the user typed with its row (#857).
+/// Each row's element writes its markup id, `bails-rows:42`, so an update keeps what the user typed with its row (#857),
+/// and [`focus_path`](EventContext::focus_path) finds the row, whose element needs a `tabindex` for it (#1856).
 pub struct ListView<S, K, R> {
     keys: Box<dyn Model<S, Value = Vec<K>>>,
     row: R,
@@ -3572,6 +3605,7 @@ impl<S: Send> Decorations<S> {
     }
 
     fn configure(&self, state: &S, configure: &mut Configure) {
+        configure.refused |= self.needs.iter().any(|need| need.shown() != Shown::Visible);
         for own in &self.configures {
             own(state, configure);
         }

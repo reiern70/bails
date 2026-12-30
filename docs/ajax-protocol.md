@@ -461,7 +461,10 @@ resources' URLs hold the version's token alone, so a reload, a bookmark or a cop
 new id.
 
 The server checks the id first, then the link's key or the request token, then that the event's component is there,
-visible and enabled; then, before the handler runs, it spends the render. The render's first event runs, and makes a
+visible and enabled; then, before the handler runs, it spends the render. An event of a component the page hides, as
+one whose data changed since the page was shown, runs nothing and spends nothing, and the answer is the page as it is
+now (#1851): a `303`, or `redirect`, to the version it came from. One of a disabled component, or of one the
+application's access rule or a `ConfigureListener` hides, is `403`. The render's first event runs, and makes a
 version with a number higher than every one of the page's: two events from two renders of one version, as after the back
 button or in two tabs, make two versions, and neither overwrites the other. A first event whose handler leaves the
 page's state as it was and tells nothing, on a page that shows no message, makes none (#218): the store keeps the

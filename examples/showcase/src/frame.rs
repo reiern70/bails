@@ -15,8 +15,8 @@ use bails::cookie::Cookie;
 use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::model::{Constant, Lens};
 use bails::{
-    Args, Button, Component, ComponentExt, Container, EventContext, Form, Handle, Head, Label, Language, Link,
-    ListView, Markup, PageContext, RenderContext, Result, Text, TextField, WithChildren, current, template,
+    Args, Button, ChildrenOf, Component, ComponentExt, Container, EventContext, Form, Handle, Head, Label, Language,
+    Link, ListView, Markup, PageContext, RenderContext, Result, Text, TextField, WithChildren, current, template,
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use frameworks::{BOOTSTRAP, DAISYUI, Frameworks};
@@ -218,19 +218,7 @@ macro_rules! frame_view {
             impl Component<$state>,
             impl Component<$state>,
             impl Component<$state>
-                + WithChildren<
-                    Children = frame_view::RunsWhere<
-                        impl Component<$state>
-                            + WithChildren<
-                                Children = frame_view::runs_where::Support<
-                                    impl Component<$state>,
-                                    impl Component<$state>,
-                                    impl Component<$state>,
-                                    impl Component<$state>,
-                                >,
-                            >,
-                    >,
-                >,
+                + WithChildren<Children: ChildrenOf<frame_view::RunsWhere>>,
         >
     };
 }
@@ -455,17 +443,8 @@ pub fn demo<S: Framed>(
     impl Component<S>,
     impl Component<S>,
     impl Component<S>,
-    impl Component<S>
-    + WithChildren<
-        Children = demo_view::UploadGate<
-            impl Component<S>,
-            impl Component<S>,
-            impl Component<S>,
-            impl Component<S>,
-            impl Component<S>,
-        >,
-    >,
-    impl Component<S> + WithChildren<Children = demo_view::About<impl Component<S>, impl Component<S>>>,
+    impl Component<S> + WithChildren<Children: ChildrenOf<demo_view::UploadGate>>,
+    impl Component<S> + WithChildren<Children: ChildrenOf<demo_view::About>>,
 > {
     DemoView {
         layout: framed(notifications, true),

@@ -612,7 +612,13 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     app.save_unsaved(exchange).await;
                     return own::<P>(app, route, exchange, &stored, token);
                 }
-                (Err(error), _) => return Err(gone(error)),
+                // What hides it changed since the page was shown (#1851): the page as it is now says so.
+                (Err(refused), _) if refused.hidden && !exchange.is_restarted() && !without_session => {
+                    tracing::debug!(error = %refused.error, "the event ran nothing: the browser gets the page as it is now");
+                    app.save_unsaved(exchange).await;
+                    return own::<P>(app, route, exchange, &stored, render.token());
+                }
+                (Err(refused), _) => return Err(gone(refused.error)),
             };
             let outside = outside_button(root.as_ref(), &page, &target, &event).map_err(gone)?;
             // The form that takes the submit of the one inside it, whose other fields read what they load too (#1609).
@@ -1868,14 +1874,18 @@ fn locate<S: Send + Sync>(
     rest: &[&str],
     state: &S,
     takes: &mut Option<usize>,
-) -> Result<SentTwice> {
+) -> std::result::Result<SentTwice, Unlocated> {
     let depth = path.depth() - rest.len();
     let here = path.prefix(depth);
-    if !crate::configure::usable(component, here, state) {
-        return Err(Error::new(
-            ErrorKind::Forbidden,
-            format!("the component at `{path}`, or one of its parents, is hidden or disabled"),
-        ));
+    let configured = crate::configure::configured(component, here, state);
+    if !configured.is_visible() || !configured.is_enabled() {
+        return Err(Unlocated {
+            error: Error::new(
+                ErrorKind::Forbidden,
+                format!("the component at `{path}`, or one of its parents, is hidden or disabled"),
+            ),
+            hidden: !configured.is_visible() && !configured.refused,
+        });
     }
     if let Some(FormPart::Form(form)) = component.form_part() {
         if form.independent() {
@@ -1891,11 +1901,24 @@ fn locate<S: Send + Sync>(
             _ => SentTwice::Answered,
         }),
         Some((id, rest)) => match crate::configure::asking(markup, here, || component.child(markup, state, id)) {
-            Some(child) if !shown(component, here, markup, child.markup(), state) => Err(hidden_enclosure(path)),
+            Some(child) if !shown(component, here, markup, child.markup(), state) => Err(Unlocated {
+                error: hidden_enclosure(path),
+                hidden: true,
+            }),
             Some(child) => locate(child.component(), child.markup(), path, rest, state, takes),
-            None => Err(Error::new(ErrorKind::NotFound, format!("no component at `{path}`"))),
+            None => Err(Unlocated {
+                error: Error::new(ErrorKind::NotFound, format!("no component at `{path}`")),
+                hidden: false,
+            }),
         },
     }
+}
+
+/// Why [`locate`] refuses an event.
+struct Unlocated {
+    error: Error,
+    /// Whether the page hides the target, or what is around it, and not the application's access rule or a listener.
+    hidden: bool,
 }
 
 /// Answers an event whose render was spent before (#176), a double submit, without running its handler: the browser

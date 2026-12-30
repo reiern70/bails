@@ -19,8 +19,8 @@ share these imports and this state:
 ```rust
 use bails::behavior::{Behavior, Tag};
 use bails::{
-    App, BoxFuture, Component, ComponentExt, Container, Event, EventContext, Label, Link, Markup, Mode, Page,
-    PageContext, RenderContext, Result, template,
+    App, BoxFuture, Children, ChildrenOf, Component, ComponentExt, Container, Event, EventContext, Label, Link, Markup,
+    Mode, Page, PageContext, RenderContext, Result, WithChildren, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
@@ -121,6 +121,32 @@ fn customer_without_block() -> impl Component<Order> {
 ```
 
 The page's author writes `customer_panel(customer_actions())` for the panel as it is.
+
+A function that gives back a part whose components nobody replaces does not spell out their types, however many and
+however deep they are (#1852). It names the element's struct alone, in `ChildrenOf`: the components inside the element
+are `impl Children<S> + ChildrenOf<…>`, as those of a list's row, and the component with them inside is
+`impl Component<S> + WithChildren<Children: ChildrenOf<…>>`, as a form or a dialog. So a long `build` parts into
+functions:
+
+```rust
+fn call_and_block() -> impl Children<Order> + ChildrenOf<customer_panel::Actions> {
+    customer_actions()
+}
+
+fn call_and_block_line() -> impl Component<Order> + WithChildren<Children: ChildrenOf<customer_panel::Actions>> {
+    Container::new(call_and_block())
+}
+
+fn customer_in_parts() -> impl Component<Order> {
+    CustomerPanel {
+        name: Label::new(|order: &Order| order.customer.clone()),
+        actions: call_and_block_line(),
+    }
+}
+```
+
+`impl Component<S>` alone hides that the component renders others inside it, so it does not go where the template has
+nested `bails:id`s, and the compiler says what to write instead.
 
 ## Closures for behavior
 

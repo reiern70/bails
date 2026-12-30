@@ -1,11 +1,13 @@
-error[E0277]: the trait bound `RepeatingView<()>: WithChildren` is not satisfied
+error[E0277]: `RepeatingView<()>` does not say that it renders the components inside its element
   --> tests/ui/repeating_view_where_children_go.rs:11:20
    |
 11 |     is_a_component(FormView { form: RepeatingView::new() });
-   |     -------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `WithChildren` is not implemented for `RepeatingView<()>`
+   |     -------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ goes at an element with nested `bails:id`s, but does not say that it renders them
    |     |
    |     required by a bound introduced by this call
    |
+   = help: the trait `WithChildren` is not implemented for `RepeatingView<()>`
+   = note: a function that returns `impl Component<S>` hides them: have it return `impl Component<S> + WithChildren<Children: ChildrenOf<…>>`, with the struct of the element
    = help: the following other types implement trait `WithChildren`:
              Border<V, C, B>
              CheckGroup<L, C, K, W>

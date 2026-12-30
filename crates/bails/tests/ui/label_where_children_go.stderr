@@ -1,11 +1,13 @@
-error[E0277]: the trait bound `Label<Constant<&str>>: WithChildren` is not satisfied
+error[E0277]: `Label<Constant<&str>>` does not say that it renders the components inside its element
   --> tests/ui/label_where_children_go.rs:10:20
    |
 10 |     is_a_component(FormView { form: Label::new(Constant("no form")) });
-   |     -------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `WithChildren` is not implemented for `Label<Constant<&str>>`
+   |     -------------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ goes at an element with nested `bails:id`s, but does not say that it renders them
    |     |
    |     required by a bound introduced by this call
    |
+   = help: the trait `WithChildren` is not implemented for `Label<Constant<&str>>`
+   = note: a function that returns `impl Component<S>` hides them: have it return `impl Component<S> + WithChildren<Children: ChildrenOf<…>>`, with the struct of the element
    = help: the following other types implement trait `WithChildren`:
              Border<V, C, B>
              CheckGroup<L, C, K, W>

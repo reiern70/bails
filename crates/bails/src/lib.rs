@@ -239,8 +239,8 @@ pub use class_rules::ClassRules;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub use clock::set_clock;
 pub use component::{
-    BorderTemplate, Child, Children, Component, EachChild, EventUrls, Markup, RenderContext, Template, Varied,
-    WithChildren,
+    BorderTemplate, Child, Children, ChildrenOf, Component, EachChild, EventUrls, Markup, RenderContext, Template,
+    Varied, WithChildren,
 };
 pub use components::{
     ComponentExt, Container, Decorated, Label, Link, ListView, PageLink, RepeatingView, TrustedLabel,

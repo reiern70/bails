@@ -660,26 +660,23 @@ async fn an_update_of_the_menu_keeps_what_the_user_opened() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn an_item_the_server_refuses_leaves_the_menu_as_it_rendered_it() {
+async fn an_item_the_server_hid_meanwhile_brings_the_menu_as_it_is_now() {
     let (server, browser, tab) = menus(&Forgetful::default()).await;
     tab.run("window.marker = 'kept'").await;
 
-    // The server hides «Purge», which the page still shows: choosing it is refused, as the event of any hidden
-    // component is, and nothing changes but the drop-down closing, as choosing any item does.
+    // The server hides «Purge», which the page still shows: choosing it runs nothing, as the event of any hidden
+    // component, and loads the page as it is now, without it (#1851).
     tab.click(&by_id("bails-hide")).await;
     server.wait_for_answers(1).await;
     tab.click(&by_id("bar-item-file")).await;
     tab.wait_for(&open("bar", "file")).await;
     tab.click(&by_id("bar-item-purge")).await;
     let ajax = server.wait_for_answers(2).await;
-    assert_eq!(ajax[1].status, Some(StatusCode::FORBIDDEN));
-    tab.wait_for(&closed("bar")).await;
+    assert_eq!(ajax[1].status, Some(StatusCode::OK));
+    tab.wait_for("window.marker === undefined && window.Bails !== undefined && document.readyState === 'complete'")
+        .await;
     assert_eq!(tab.text(&by_id("bails-last")).await, "");
-    assert_eq!(tab.eval::<String>("window.marker").await, "kept");
-    assert!(
-        tab.has(&by_id("bar-item-purge")).await,
-        "the menu is as the server rendered it"
-    );
+    assert!(!tab.has(&by_id("bar-item-purge")).await, "the item is gone");
 
     // The menu works on.
     tab.click(&by_id("bar-item-file")).await;

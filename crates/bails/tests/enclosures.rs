@@ -422,7 +422,7 @@ async fn an_enclosure_without_an_element_at_the_page_s_level_has_the_page_render
 }
 
 #[tokio::test]
-async fn an_event_to_a_component_in_a_hidden_enclosure_is_refused() {
+async fn an_event_to_a_component_in_a_hidden_enclosure_runs_nothing_and_brings_the_page_as_it_is() {
     let mut browser = Browser::new(app(Mode::Production));
     let (_, page) = browser.get("/contact").await;
     let (_, answer) = browser.ajax(&page, "phone_off.click", &[]).await;
@@ -431,7 +431,10 @@ async fn an_event_to_a_component_in_a_hidden_enclosure_is_refused() {
 
     let (status, answer) = browser.ajax(&page, "call.click", &[]).await;
 
-    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    let (_, again) = browser.get(answer["redirect"].as_str().expect("the page")).await;
+    assert!(again.contains("data-bails-placeholder"), "{again}");
 }
 
 #[tokio::test]

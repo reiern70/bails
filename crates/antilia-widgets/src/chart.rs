@@ -21,6 +21,8 @@ use std::fmt::Write as _;
 use std::future::ready;
 
 use bails::asset::Asset;
+use bails::components::LabelValue;
+use bails::form::MessageText;
 use bails::{
     BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Markup, RenderContext, Result,
 };
@@ -84,8 +86,8 @@ pub enum ChartKind {
 /// A point of a chart: its label, its value, and the key its link sends, if it has one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Point {
-    /// What it shows as, under its bar.
-    pub label: String,
+    /// What it shows as, under its bar: a string, or a [`Text`](bails::Text) in the page's language (#1854).
+    pub label: MessageText,
     /// Its value, finite.
     pub value: f64,
     /// The key its link sends to the chart's handler; `None` for a point without a link.
@@ -94,7 +96,7 @@ pub struct Point {
 
 impl Point {
     /// A point labelled `label` of `value`, without a link.
-    pub fn new(label: impl Into<String>, value: f64) -> Self {
+    pub fn new(label: impl Into<MessageText>, value: f64) -> Self {
         Self {
             label: label.into(),
             value,
@@ -109,10 +111,17 @@ impl Point {
     }
 }
 
+impl Point {
+    /// Its label once it is in a language, as [`Chart`] renders it.
+    fn label(&self) -> &str {
+        self.label.plain().unwrap_or_default()
+    }
+}
+
 type Points<S> = dyn Fn(&S) -> Vec<Point> + Send + Sync;
 type KindOf<S> = dyn Fn(&S) -> ChartKind + Send + Sync;
 type WholeOf<S> = dyn Fn(&S) -> bool + Send + Sync;
-type TitleOf<S> = dyn Fn(&S) -> String + Send + Sync;
+type TitleOf<S> = dyn Fn(&S) -> MessageText + Send + Sync;
 type Clicked<S> = dyn Fn(&mut S, &str, &mut EventContext<'_>) -> Result<()> + Send + Sync;
 
 /// A chart of the points of the state, drawn by the server as SVG: see the [module](self).
@@ -131,7 +140,7 @@ impl<S> Chart<S> {
         Self {
             points: Box::new(points),
             kind: Box::new(|_| ChartKind::Bars),
-            title: Box::new(|_| String::new()),
+            title: Box::new(|_| MessageText::from("")),
             whole: Box::new(|_| false),
             values: false,
             on_click: None,
@@ -144,9 +153,10 @@ impl<S> Chart<S> {
         self
     }
 
-    /// The same chart, with the title `title` gives, which assistive technologies tell.
-    pub fn title(mut self, title: impl Fn(&S) -> String + Send + Sync + 'static) -> Self {
-        self.title = Box::new(title);
+    /// The same chart, with the title `title` gives, a string or a [`Text`](bails::Text) in the page's language
+    /// (#1854), which assistive technologies tell.
+    pub fn title<T: Into<MessageText>>(mut self, title: impl Fn(&S) -> T + Send + Sync + 'static) -> Self {
+        self.title = Box::new(move |state| title(state).into());
         self
     }
 
@@ -201,6 +211,10 @@ impl<S: Send + Sync> Component<S> for Chart<S> {
         } else {
             points.truncate(MAX_POINTS);
         }
+        for point in &mut points {
+            let label = std::mem::replace(&mut point.label, MessageText::from(""));
+            point.label = label.into_label(cx)?.into();
+        }
         cx.append_attribute("class", "antilia-chart", " ");
         cx.open_tag(markup);
         if points.is_empty() {
@@ -221,7 +235,7 @@ impl<S: Send + Sync> Component<S> for Chart<S> {
                     Some((cx.link_url(&event), cx.event_url(&event)))
                 })
                 .collect();
-            let title = (self.title)(state);
+            let title = (self.title)(state).into_label(cx)?;
             let out = cx.out();
             if kind == ChartKind::Pie {
                 draw_pie(out, &points, &links, &title);
@@ -415,7 +429,7 @@ fn draw_pie(out: &mut HtmlWriter, points: &[Point], links: &[Option<(String, Str
     for (n, point) in points.iter().enumerate() {
         let share = if total > 0.0 { point.value / total } else { 0.0 };
         let measured = format!("{} ({}%)", shown(point.value), shown((share * 1000.0).round() / 10.0));
-        let told = format!("{}: {measured}", point.label);
+        let told = format!("{}: {measured}", point.label());
         let link = links.get(n).and_then(Option::as_ref);
         if let Some(link) = link {
             open_link(out, link, &told);
@@ -459,7 +473,7 @@ fn draw_pie(out: &mut HtmlWriter, points: &[Point], links: &[Option<(String, Str
         out.attribute("x", &at(LEGEND_X + 20.0));
         out.attribute("y", &at(row));
         out.markup(">");
-        out.text(&format!("{}: {measured}", cut(&point.label)));
+        out.text(&format!("{}: {measured}", cut(point.label())));
         out.markup("</text>");
         if link.is_some() {
             out.markup("</a>");
@@ -529,7 +543,7 @@ fn draw(
     let needed = DIGIT * (longest as f64 + 1.0);
     let mut written = 0;
     for (n, point) in points.iter().enumerate() {
-        let told = format!("{}: {}", point.label, shown(point.value));
+        let told = format!("{}: {}", point.label(), shown(point.value));
         let link = links.get(n).and_then(Option::as_ref);
         if let Some(link) = link {
             open_link(out, link, &told);
@@ -591,7 +605,7 @@ fn draw(
                 out.markup(" text-anchor=\"middle\"");
             }
             out.markup(">");
-            out.text(&cut(&point.label));
+            out.text(&cut(point.label()));
             out.markup("</text>");
         }
     }
@@ -688,7 +702,7 @@ mod tests {
             .chain([Point::new("debt", -5.0)])
             .collect();
         let parts = parts(points, || Ok("Others".to_owned())).unwrap();
-        let labels: Vec<&str> = parts.iter().map(|part| part.label.as_str()).collect();
+        let labels: Vec<&str> = parts.iter().map(|part| part.label()).collect();
         assert_eq!(labels, ["4", "5", "6", "7", "8", "9", "10", "Others"]);
         assert_eq!((parts[7].value, &parts[7].key), (6.0, &None));
     }

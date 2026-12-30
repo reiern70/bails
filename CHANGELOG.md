@@ -168,6 +168,23 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   would not read whole does not compile.
 - `bails::format` writes a moment in a time zone, `DateTime::in_zone(moment, &zone)`, and `Arg::in_zone` gives it to a
   text; and a month with its year, `Month`: «December 2026», «diciembre de 2026» (#1872).
+- A panel put inside a `Container`, as `Container::new(ChatPanel { … })`, which rendered nothing, is an error in
+  development that says where, and a warning in production (#1850): the panel itself goes at the `bails:id`.
+- An event of a component that was hidden since the page was shown runs nothing, as before, and brings the page as it is
+  now in place of a bare `403` (#1851). One of a disabled component, or of one the access rule or a configure listener
+  hides, is still `403`. To do: a test that expects the `403` of a hidden component looks at the page instead.
+- `ChildrenOf` names the struct of an element with nested `bails:id`s without the types of what is in it (#1852), so a
+  function gives back a row, a form or a dialog of a long `build`: `impl Children<S> + ChildrenOf<view::Rows>`, or
+  `impl Component<S> + WithChildren<Children: ChildrenOf<view::Form>>`. The compiler says so where a function's
+  `impl Component<S>` does not tell enough.
+- `Label::optional` shows a value that may be missing (#1853): `Label::optional(|s: &Setting| s.updated.clone())`,
+  nothing for `None`.
+- **Bails Widgets**: the label of `ButtonOptions`, the title of a `CollapsiblePanel`, and the title of a `Chart` and the
+  labels of its `Point`s take a `Text`, in the page's language, as well as a string (#1854). To do: `ButtonOptions::label`
+  and `Point::label` hold a `MessageText`, made with `.into()` and read with `.plain()`, and `ButtonOptions` is no longer
+  `Eq`.
+- `EventContext::focus_path` finds a row of a `ListView` by its path, as `board:rows:7` (#1856); its element needs a
+  `tabindex` to take the focus.
 - `bails-test`: the tester loads the content of a lazy panel into its page (#1816), as Wicket's
   `AjaxLazyLoadPanelTester`: `load_lazy`, or `load_all_lazy` for all those of the page, `load_lazy_if_ready` and
   `load_lazy_within` for a panel with `ready_when`, and `assert_not_loaded`.

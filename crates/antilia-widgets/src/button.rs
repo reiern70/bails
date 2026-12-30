@@ -1,5 +1,6 @@
 use bails::component::{child_ids_of, child_of, for_each_child_of};
-use bails::form::FormPart;
+use bails::components::LabelValue;
+use bails::form::{FormPart, MessageText};
 use bails::html::HtmlWriter;
 use bails::markup::ElementKind;
 use bails::{
@@ -96,7 +97,7 @@ where
                 format!("{}: a Button is a <button> or an <a>", markup.location()),
             ));
         };
-        let options = self.options.get(state);
+        let options = self.options.get(state).in_language(cx)?;
         options.write_attributes(cx);
         let button = element.is("button");
         if button && element.attribute("type").is_none() {
@@ -229,7 +230,7 @@ where
                 ),
             ));
         };
-        let options = self.options.get(state);
+        let options = self.options.get(state).in_language(cx)?;
         if element.is("input") && (options.icon.is_some() || options.label.is_some()) {
             return Err(Error::new(
                 ErrorKind::Internal,
@@ -458,10 +459,11 @@ impl ButtonSize {
 }
 
 /// What a [`Button`] shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ButtonOptions {
-    /// Its label; its title and accessible name when it shows its icon only.
-    pub label: Option<String>,
+    /// Its label, a string or a [`Text`](bails::Text) in the page's language (#1854); its title and accessible name
+    /// when it shows its icon only.
+    pub label: Option<MessageText>,
     /// Its icon.
     pub icon: Option<Icon>,
     /// Its variant.
@@ -477,13 +479,27 @@ pub struct ButtonOptions {
 }
 
 impl ButtonOptions {
+    /// These options, with the label looked up in the language of the render of `cx`.
+    fn in_language(mut self, cx: &RenderContext<'_>) -> Result<Self> {
+        self.label = match self.label {
+            Some(label) => Some(label.into_label(cx)?.into()),
+            None => None,
+        };
+        Ok(self)
+    }
+
+    /// The label once it is [in a language](Self::in_language).
+    fn label(&self) -> Option<&str> {
+        self.label.as_ref().and_then(MessageText::plain)
+    }
+
     /// Writes the attributes these options give the element opened next, in the look around it.
     fn write_attributes(&self, cx: &mut RenderContext<'_>) {
         let look = Look::around(cx);
         let mut parts = vec![Part::BUTTON, self.variant.part(), self.size.part()];
         if self.icon_only {
             parts.push(Part::BUTTON_ICON_ONLY);
-            let label = self.label.as_deref().unwrap_or("");
+            let label = self.label().unwrap_or("");
             cx.set_attribute("title", label);
             cx.set_attribute("aria-label", label);
         }
@@ -506,7 +522,7 @@ impl ButtonOptions {
             icon.write(out);
             out.markup("</span>");
         }
-        if let Some(label) = self.label.as_deref().filter(|_| !self.icon_only) {
+        if let Some(label) = self.label().filter(|_| !self.icon_only) {
             out.markup("<span");
             out.attribute("class", &look.classes(&[Part::BUTTON_LABEL]));
             out.markup(">");
@@ -526,10 +542,10 @@ impl ButtonOptions {
     }
 
     /// A secondary button of medium size labelled `label`; an empty one is no label, so the template's content stays
-    /// (#1855).
-    pub fn new(label: impl Into<String>) -> Self {
+    /// (#1855). The label is a string, or a [`Text`](bails::Text) in the page's language (#1854).
+    pub fn new(label: impl Into<MessageText>) -> Self {
         Self {
-            label: Some(label.into()).filter(|label| !label.is_empty()),
+            label: Some(label.into()).filter(|label| label.plain() != Some("")),
             ..Self::default()
         }
     }
