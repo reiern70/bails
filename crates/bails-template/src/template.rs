@@ -3,7 +3,7 @@
 //! `<bails:fragment>`s (#157) and its enclosures (#158).
 
 use std::borrow::Cow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::html::{self, Attribute, Element, Error, Node, Syntax};
@@ -238,13 +238,85 @@ pub struct PageAttribute {
 }
 
 /// A `bails:href="/favicon.svg"` (#331), or another of [`PATH_ATTRIBUTES`]: the attribute `href`, whose value is a path
-/// within the application, which the page writes with its base path in front.
+/// within the application, which the page writes with its base path in front; or a `bails:asset="logo.png"` (#1814): the
+/// attribute `src`, whose value is the URL of the file next to the template.
 #[derive(Debug, Clone)]
 pub struct PathAttribute {
     /// The attribute the path goes into, in lowercase.
     pub name: &'static str,
-    /// The path, its character references replaced.
+    /// The path, its character references replaced; for one of [`PATH_LIST_ATTRIBUTES`], the paths, each with a space and
+    /// its descriptor after it if it has one, and `, ` between them.
     pub path: String,
+    /// The file of a `bails:asset`, whose path is from the template's folder (#1814); [`layouts::Read`] finds it.
+    ///
+    /// [`layouts::Read`]: crate::layouts::Read
+    pub asset: Option<AssetFile>,
+}
+
+/// The file of a `bails:asset` in the markup (#1814).
+#[derive(Debug, Clone)]
+pub struct AssetFile {
+    /// The file, once it is found.
+    pub file: PathBuf,
+    /// The content type of its extension.
+    pub content_type: &'static str,
+    /// Where the attribute is in the template.
+    pub offset: usize,
+}
+
+impl Template {
+    /// Calls `visit` with each `bails:href` and its like, and each `bails:asset` of the markup, in the template's body, its
+    /// fragments and its heads, until one fails.
+    ///
+    /// # Errors
+    ///
+    /// The first of `visit`.
+    pub fn visit_paths<E>(&mut self, visit: &mut impl FnMut(&mut PathAttribute) -> Result<(), E>) -> Result<(), E> {
+        visit_paths(&mut self.root.body, visit)?;
+        for fragment in &mut self.fragments {
+            visit_paths(&mut fragment.root.body, visit)?;
+        }
+        for piece in &mut self.head {
+            if let HeadPiece::Markup { body, .. } = piece {
+                visit_paths(body, visit)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn visit_paths<E>(body: &mut [Piece], visit: &mut impl FnMut(&mut PathAttribute) -> Result<(), E>) -> Result<(), E> {
+    for piece in body {
+        let (element, body) = match piece {
+            Piece::PathAttribute(attribute) => {
+                visit(attribute)?;
+                continue;
+            }
+            Piece::Slot(slot) => (slot.element.as_mut(), &mut slot.body),
+            Piece::Enclosure(enclosure) => (enclosure.element.as_mut(), &mut enclosure.body),
+            Piece::Message { parts, .. } => {
+                for part in parts {
+                    visit_paths(&mut part.body, visit)?;
+                }
+                continue;
+            }
+            Piece::LabelName(name) => (None, &mut name.body),
+            Piece::Text(_)
+            | Piece::MessageAttribute(_)
+            | Piece::PageAttribute(_)
+            | Piece::LabelFor(_)
+            | Piece::LabelText(_)
+            | Piece::Child
+            | Piece::Nonce
+            | Piece::Body
+            | Piece::HeadItems(_) => continue,
+        };
+        for attribute in element.into_iter().flat_map(|element| &mut element.paths) {
+            visit(attribute)?;
+        }
+        visit_paths(body, visit)?;
+    }
+    Ok(())
 }
 
 /// A `bails:message-…` attribute (#242), `bails:message-placeholder="search-hint"`: the attribute `placeholder`,
@@ -514,6 +586,8 @@ const FRAGMENT: &str = "bails:fragment";
 const ENCLOSURE: &str = "bails:enclosure";
 const REMOVE: &str = "bails:remove";
 const ASSET: &str = "bails:asset";
+/// The file of a `<video>`'s `poster` (#1814).
+const ASSET_POSTER: &str = "bails:asset-poster";
 /// The name of the page a plain `<a>` links to (#159).
 const PAGE: &str = "bails:page";
 /// The class a `bails:page` link gets while it links to the page shown (#159).
@@ -553,7 +627,10 @@ pub const TEXT_ATTRIBUTES: &[&str] = &[
 pub const CAPTION_TYPES: &[&str] = &["submit", "button", "reset"];
 
 /// The attributes that take a path within the application after `bails:` (#331): `bails:href="/favicon.svg"`.
-pub const PATH_ATTRIBUTES: &[&str] = &["href", "src", "action", "formaction", "poster"];
+pub const PATH_ATTRIBUTES: &[&str] = &["href", "src", "action", "formaction", "poster", "srcset", "imagesrcset"];
+
+/// Those of [`PATH_ATTRIBUTES`] that take a list of paths, `/a.png 1x, /a2.png 2x` (#1815).
+pub const PATH_LIST_ATTRIBUTES: &[&str] = &["srcset", "imagesrcset"];
 
 /// The attributes whose value is a URL, which a text never is (#242): what the refusal of one says.
 const URL_ATTRIBUTES: &[&str] = &[
@@ -1302,7 +1379,7 @@ impl Reader<'_> {
                 // Read with the element, once it is known what it is.
                 continue;
             }
-            if path_attribute(&attribute.name).is_some() || is_page_attribute(&attribute.name) {
+            if is_path_attribute(&attribute.name) || is_page_attribute(&attribute.name) {
                 continue;
             }
             if attribute.name.eq_ignore_ascii_case(FOR) {
@@ -1314,7 +1391,8 @@ impl Reader<'_> {
                     offset: attribute.offset,
                     message: format!(
                         "unknown attribute `{}`: the `bails:` attributes are bails:id, bails:for, bails:enclosure, \
-                         bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:page, \
+                         bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:srcset, bails:imagesrcset, \
+                         bails:asset, bails:asset-poster, bails:page, \
                          bails:current-class, bails:current-disabled, bails:keep-whitespace, bails:keep-comments and bails:message-…",
                         attribute.name
                     ),
@@ -2258,7 +2336,7 @@ impl Reader<'_> {
         if let Some(attribute) = element
             .attributes
             .iter()
-            .find(|a| is_bails(&a.name) && path_attribute(&a.name).is_none())
+            .find(|a| is_bails(&a.name) && !is_path_attribute(&a.name))
         {
             return Err(not_plain(attribute.offset, &format!("`{}`", attribute.name)));
         }
@@ -2320,7 +2398,7 @@ impl Reader<'_> {
             .filter(|attribute| {
                 reads_element(&attribute.name)
                     || is_message_attribute(&attribute.name)
-                    || path_attribute(&attribute.name).is_some()
+                    || is_path_attribute(&attribute.name)
                     || is_page_attribute(&attribute.name)
                     || ((page.is_some() || labels) && attribute.name.eq_ignore_ascii_case("class"))
                     || attribute.name.eq_ignore_ascii_case(FOR)
@@ -2407,7 +2485,8 @@ fn item(element: &Element) -> Result<Option<HeadPiece>, Error> {
     let script = element.is("script")
         && element.children.is_empty()
         && value("type").is_some_and(|kind| kind.eq_ignore_ascii_case("module"));
-    if let Some(asset) = attribute(ASSET) {
+    // On any other element it is an attribute of the markup (#1814).
+    if let Some(asset) = attribute(ASSET).filter(|_| style || element.is("script")) {
         if element.attributes.len() != 2 || !(style || script) {
             return Err(Error {
                 offset: asset.offset,
@@ -2495,7 +2574,7 @@ fn attributes(element: &Element) -> Vec<(String, Option<String>)> {
         .filter(|a| {
             !reads_element(&a.name)
                 && !is_message_attribute(&a.name)
-                && path_attribute(&a.name).is_none()
+                && !is_path_attribute(&a.name)
                 && !a.name.eq_ignore_ascii_case(FOR)
         })
         .map(|a| {
@@ -2523,6 +2602,62 @@ fn path_attribute(name: &str) -> Option<&'static str> {
         .find(|known| known.eq_ignore_ascii_case(name))
 }
 
+/// Whether `name` is one of [`PATH_ATTRIBUTES`] after `bails:` (#331), or a `bails:asset` (#1814).
+fn is_path_attribute(name: &str) -> bool {
+    path_attribute(name).is_some()
+        || [ASSET, ASSET_POSTER]
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(name))
+}
+
+/// Reads the `bails:asset` or `bails:asset-poster` that `attribute` of `element` is (#1814): the attribute that names
+/// the element's file, with the path of a file next to the template.
+fn asset_attribute(element: &Element, attribute: &Attribute) -> Result<PathAttribute, String> {
+    let written = attribute.name.to_ascii_lowercase();
+    let path = attribute.value.as_deref().unwrap_or("");
+    if let Some(problem) = crate::assets::path_problem(path) {
+        return Err(problem);
+    }
+    let content_type = Path::new(path)
+        .extension()
+        .and_then(|extension| crate::assets::content_type(extension.to_str()?))
+        .ok_or_else(|| {
+            format!(
+                "`{written}` knows no content type for `{path}`: make it an asset with \
+                 `asset!(\"{path}\", \"type/subtype\")`, and write its URL with a component"
+            )
+        })?;
+    let item = ["text/css", "text/javascript"]
+        .iter()
+        .any(|kind| content_type.starts_with(kind));
+    let poster = written == ASSET_POSTER;
+    let name = match element.name.to_ascii_lowercase().as_str() {
+        "video" if poster => "poster",
+        _ if poster => return Err(format!("`{ASSET_POSTER}` goes on a <video>")),
+        // A <picture>'s has its picture in `srcset`, and that of a <video> or an <audio> its file in `src`.
+        "source" if content_type.starts_with("image/") => "srcset",
+        "img" | "source" | "video" | "audio" | "track" => "src",
+        "a" => "href",
+        "link" if !item => "href",
+        _ => {
+            return Err(format!(
+                "`{ASSET}` goes on an <img>, a <source>, a <video>, an <audio>, a <track> or an <a>, on a <link> to a \
+                 file that is no style sheet or script, as rel=\"icon\", and in a <bails:head> on a plain \
+                 <link rel=\"stylesheet\"> or <script type=\"module\"></script>"
+            ));
+        }
+    };
+    Ok(PathAttribute {
+        name,
+        path: path.to_owned(),
+        asset: Some(AssetFile {
+            file: PathBuf::new(),
+            content_type,
+            offset: attribute.offset,
+        }),
+    })
+}
+
 /// Whether `name` is a `bails:page`, or an attribute that goes with one (#159).
 fn is_page_attribute(name: &str) -> bool {
     [PAGE, CURRENT_CLASS, CURRENT_DISABLED]
@@ -2531,24 +2666,52 @@ fn is_page_attribute(name: &str) -> bool {
 }
 
 /// Reads the `bails:href` of `element` and the others of [`PATH_ATTRIBUTES`] (#331), each a path within the application
-/// the element does not write itself.
+/// the element does not write itself, and its `bails:asset`s (#1814).
 fn path_attributes(element: &Element) -> Result<Vec<PathAttribute>, Error> {
-    let mut found = Vec::new();
+    let mut found: Vec<PathAttribute> = Vec::new();
     for attribute in &element.attributes {
-        let Some(name) = path_attribute(&attribute.name) else {
+        if !is_path_attribute(&attribute.name) {
             continue;
-        };
+        }
         let refused = |message| Error {
             offset: attribute.offset,
             message,
         };
+        let asset = match path_attribute(&attribute.name) {
+            Some(_) => None,
+            None => Some(asset_attribute(element, attribute).map_err(refused)?),
+        };
+        let name = match &asset {
+            Some(asset) => asset.name,
+            None => path_attribute(&attribute.name).expect("one of them"),
+        };
+        if found.iter().any(|other| other.name == name) {
+            return Err(refused(format!(
+                "<{}> gets its `{name}` from `{}` and from another attribute too: keep one",
+                element.name, attribute.name
+            )));
+        }
         if let Some(written) = element.attributes.iter().find(|a| a.name.eq_ignore_ascii_case(name)) {
             return Err(refused(format!(
                 "<{}> writes `{}` itself and gets it from `{}` too: keep one",
                 element.name, written.name, attribute.name
             )));
         }
+        if let Some(asset) = asset {
+            found.push(asset);
+            continue;
+        }
         let value = attribute.value.as_deref().unwrap_or("");
+        if PATH_LIST_ATTRIBUTES.contains(&name) {
+            let list = path_list(element, name, value)
+                .map_err(|problem| refused(format!("`{}`: {problem}", attribute.name)))?;
+            found.push(PathAttribute {
+                name,
+                path: list,
+                asset: None,
+            });
+            continue;
+        }
         let path = unescape(value).ok_or_else(|| {
             refused(format!(
                 "`{}` needs a path within the application, as `/favicon.svg`, with no character reference but those of \
@@ -2559,9 +2722,92 @@ fn path_attributes(element: &Element) -> Result<Vec<PathAttribute>, Error> {
         if let Some(problem) = app_path_problem(&path) {
             return Err(refused(format!("`{}`: {problem}", attribute.name)));
         }
-        found.push(PathAttribute { name, path });
+        found.push(PathAttribute {
+            name,
+            path,
+            asset: None,
+        });
     }
     Ok(found)
+}
+
+/// The list of pictures `value` of the attribute `name` of `element` (#1815), as [`PathAttribute::path`] has it: each a
+/// path within the application, with its width, `480w`, or its density, `2x`, after it.
+fn path_list(element: &Element, name: &str, value: &str) -> Result<String, String> {
+    let (goes, on) = match name {
+        "imagesrcset" => (element.is("link"), "a <link rel=\"preload\" as=\"image\">"),
+        _ => (element.is("img") || element.is("source"), "an <img> or a <source>"),
+    };
+    if !goes {
+        return Err(format!("it goes on {on}"));
+    }
+    let value = unescape(value).ok_or(
+        "it needs a list of paths, as `/a.png 1x, /a2.png 2x`, with no character reference but those of `&`, `<`, `>` and \
+         the quotes",
+    )?;
+    let space = |c: char| c.is_ascii_whitespace();
+    let mut list: Vec<String> = Vec::new();
+    // The unit and the size of each, `1x` for one without a descriptor.
+    let mut sizes: Vec<(char, f64)> = Vec::new();
+    let mut rest = value.trim_matches(space);
+    while !rest.is_empty() {
+        // As a browser reads it: a path runs to a space, and a comma at its end ends the picture.
+        let (path, after) = rest.split_at(rest.find(space).unwrap_or(rest.len()));
+        let (path, descriptor, after) = match path.strip_suffix(',') {
+            Some(path) => (path, "", after),
+            None => {
+                let (descriptor, after) = after.split_once(',').unwrap_or((after, ""));
+                (path, descriptor.trim_matches(space), after)
+            }
+        };
+        if path.ends_with(',') {
+            return Err(format!("`{}` has a comma too many", value.escape_debug()));
+        }
+        if let Some(problem) = app_path_problem(path) {
+            return Err(problem);
+        }
+        let size = size_of(descriptor).ok_or_else(|| {
+            format!(
+                "`{}` after `{path}` is neither a width, as `480w`, nor a density, as `2x`, above 0",
+                descriptor.escape_debug()
+            )
+        })?;
+        if sizes.first().is_some_and(|first| first.0 != size.0) {
+            return Err("it has widths and densities: give each picture a width, or each a density".into());
+        }
+        if sizes.contains(&size) {
+            return Err(format!(
+                "`{path}` has the {} of another picture",
+                if size.0 == 'w' { "width" } else { "density" }
+            ));
+        }
+        sizes.push(size);
+        list.push(match descriptor {
+            "" => path.to_owned(),
+            descriptor => format!("{path} {descriptor}"),
+        });
+        rest = after.trim_start_matches(space);
+    }
+    match list.is_empty() {
+        true => Err("it names no picture".into()),
+        false => Ok(list.join(", ")),
+    }
+}
+
+/// The unit and the size of a `descriptor` of a picture in a list, `480w` or `1.5x`; `1x` for an empty one.
+fn size_of(descriptor: &str) -> Option<(char, f64)> {
+    if descriptor.is_empty() {
+        return Some(('x', 1.0));
+    }
+    let unit = descriptor.chars().last().filter(|unit| matches!(unit, 'w' | 'x'))?;
+    let number = &descriptor[..descriptor.len() - 1];
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    let written = match number.split_once('.') {
+        Some((whole, part)) => unit == 'x' && digits(whole) && digits(part),
+        None => digits(number),
+    };
+    let size: f64 = written.then(|| number.parse().ok())??;
+    (size > 0.0).then_some((unit, size))
 }
 
 /// Why `path` is not a path within the application (#331), with its query and fragment, that stays below the base path
@@ -3933,9 +4179,7 @@ mod tests {
         for source in [
             "<bails:head><link rel=\"stylesheet\" media=\"print\" bails:asset=\"a.css\"></bails:head>",
             "<bails:head><link rel=\"stylesheet\" href=\"/a.css\" bails:asset=\"a.css\"></bails:head>",
-            "<bails:head><link rel=\"icon\" bails:asset=\"a.svg\"></bails:head>",
             "<bails:head><script bails:asset=\"a.js\"></script></bails:head>",
-            "<bails:head><img bails:asset=\"a.png\"></bails:head>",
         ] {
             assert_eq!(refused(source), misplaced, "{source}");
         }
@@ -3943,6 +4187,121 @@ mod tests {
             refused("<bails:head><link rel=\"stylesheet\" bails:asset=\"../a.css\"></bails:head>")
                 .starts_with("`../a.css` is not a path below the folder of this file")
         );
+    }
+
+    #[test]
+    fn a_list_of_pictures_is_read_and_a_wrong_one_refused() {
+        for (source, list) in [
+            ("<img bails:srcset=\"/a.png 1x, /a2.png 2x\">", "/a.png 1x, /a2.png 2x"),
+            (
+                "<img bails:srcset=\" /a.png,\n /a2.png   1.5x , \">",
+                "/a.png, /a2.png 1.5x",
+            ),
+            (
+                "<source bails:srcset=\"/a,b.png?c=1&amp;d 480w,/b.png 960w\">",
+                "/a,b.png?c=1&d 480w, /b.png 960w",
+            ),
+            (
+                "<bails:head><link rel=\"preload\" as=\"image\" bails:imagesrcset=\"/a.png\"></bails:head>",
+                "/a.png",
+            ),
+        ] {
+            let mut found = Vec::new();
+            template(source)
+                .unwrap()
+                .visit_paths(&mut |path| {
+                    found.push(path.path.clone());
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+            assert_eq!(found, [list], "{source}");
+        }
+        for (list, problem) in [
+            ("", "needs a list of paths"),
+            (" ", "it names no picture"),
+            ("a.png 1x", "`a.png` is not a path within the application"),
+            ("/a.png 1x, https://example.com/a.png 2x", "is not a path within"),
+            ("/a.png 1x, /../b.png 2x", "`.` or `..` segment"),
+            ("/a.png,, /b.png 2x", "a comma too many"),
+            ("/a.png 1x,, /b.png 2x", "is not a path within"),
+            ("/a.png 2", "neither a width"),
+            ("/a.png 0x", "neither a width"),
+            ("/a.png 1.5w", "neither a width"),
+            ("/a.png 100w 50h", "neither a width"),
+            ("/a.png é", "neither a width"),
+            ("/a.png 100w, /b.png 2x", "widths and densities"),
+            ("/a.png, /b.png 1x", "`/b.png` has the density of another picture"),
+        ] {
+            let message = refused(&format!("<img bails:srcset=\"{list}\">"));
+            assert!(message.contains(problem), "{list}: {message}");
+        }
+        assert!(refused("<video bails:srcset=\"/a.png\"></video>").contains("goes on an <img> or a <source>"));
+        assert!(refused("<img bails:imagesrcset=\"/a.png\">").contains("goes on a <link"));
+        assert!(refused("<img srcset=\"/a.png\" bails:srcset=\"/a.png\">").contains("writes `srcset` itself"));
+    }
+
+    #[test]
+    fn an_element_names_a_file_next_to_the_template_with_bails_asset() {
+        for (source, name) in [
+            ("<img alt=\"\" bails:asset=\"img/a.png\">", "src"),
+            (
+                "<picture><source media=\"print\" bails:asset=\"a.avif\"></picture>",
+                "srcset",
+            ),
+            ("<video><source bails:asset=\"a.mp4\"></video>", "src"),
+            ("<video bails:asset-poster=\"a.jpg\"></video>", "poster"),
+            ("<audio bails:asset=\"a.mp3\"></audio>", "src"),
+            ("<video><track bails:asset=\"a.vtt\"></video>", "src"),
+            ("<a bails:asset=\"terms.pdf\">Terms</a>", "href"),
+            (
+                "<b bails:id=\"x\"><img bails:id=\"y\" bails:asset=\"a.png\"></b>",
+                "src",
+            ),
+            (
+                "<p bails:enclosure=\"x\"><img bails:asset=\"a.png\"><b bails:id=\"x\"></b></p>",
+                "src",
+            ),
+            (
+                "<bails:fragment name=\"f\"><img bails:asset=\"a.png\"></bails:fragment>",
+                "src",
+            ),
+            (
+                "<bails:head><link rel=\"icon\" bails:asset=\"a.svg\"></bails:head>",
+                "href",
+            ),
+            (
+                "<bails:head><link rel=\"preload\" as=\"font\" crossorigin bails:asset=\"a.woff2\"></bails:head>",
+                "href",
+            ),
+        ] {
+            let mut found = Vec::new();
+            template(source)
+                .unwrap()
+                .visit_paths(&mut |path| {
+                    found.push((path.name, path.asset.is_some()));
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+            assert_eq!(found, [(name, true)], "{source}");
+        }
+        for (source, problem) in [
+            ("<img src=\"a.png\" bails:asset=\"a.png\">", "writes `src` itself"),
+            (
+                "<img bails:src=\"/a.png\" bails:asset=\"a.png\">",
+                "from another attribute too",
+            ),
+            ("<img bails:asset=\"../a.png\">", "is not a path below"),
+            ("<img bails:asset=\"a.what\">", "knows no content type for `a.what`"),
+            ("<img bails:asset-poster=\"a.png\">", "goes on a <video>"),
+            ("<p bails:asset=\"a.png\"></p>", "`bails:asset` goes on an <img>"),
+            (
+                "<link rel=\"stylesheet\" bails:asset=\"a.css\">",
+                "`bails:asset` goes on an <img>",
+            ),
+        ] {
+            let message = refused(source);
+            assert!(message.contains(problem), "{source}: {message}");
+        }
     }
 
     fn fragments(source: &str) -> Vec<(String, usize, usize, Vec<String>)> {
@@ -4216,7 +4575,9 @@ mod tests {
         assert_eq!(
             refused("<p bails:enclosur=\"a\"></p>"),
             "unknown attribute `bails:enclosur`: the `bails:` attributes are bails:id, bails:for, bails:enclosure, \
-             bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:page, bails:current-class, bails:current-disabled, bails:keep-whitespace, \
+             bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:srcset, bails:imagesrcset, \
+             bails:asset, bails:asset-poster, bails:page, bails:current-class, \
+             bails:current-disabled, bails:keep-whitespace, \
              bails:keep-comments and bails:message-…"
         );
     }
