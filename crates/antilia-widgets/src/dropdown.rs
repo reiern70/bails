@@ -54,7 +54,7 @@ use std::marker::PhantomData;
 
 use bails::form::{
     ChoiceKey, ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, Field, FormPart, NeverDisabled,
-    TagAttributes, TextChoices, ValidationError,
+    SortedByLabel, TagAttributes, TextChoices, ValidationError, arranged,
 };
 use bails::markup::{Element, ElementKind};
 use bails::{
@@ -263,6 +263,7 @@ impl<M, R, G, D> Choices<M, R, G, D> {
             .markup_id(markup)
             .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} writes no element", markup.location())))?;
         let choices = self.choices.get(state);
+        let choices = arranged(choices, &self.renderer, |choice| self.groups.group(choice, cx), cx);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
         let chosen = if multiple {
             disabled.shown_several(cx.input(), held)
@@ -846,6 +847,33 @@ impl<L, M, R, G, D, K> Dropdown<L, M, R, G, D, K> {
         }
     }
 
+    /// The same field, which shows its choices in the order of their labels, those of the [renderer](Self::renderer) it
+    /// has by now, as a dictionary of the component's language orders them (#1847), and not in the one they are given
+    /// in. The empty choice stays first, and the choices of a group in it. What the field takes does not change.
+    pub fn sorted_by_label(self) -> Dropdown<L, M, SortedByLabel<R>, G, D, K> {
+        let Choices {
+            choices,
+            renderer,
+            groups,
+            disabled,
+            required,
+            configure,
+            ..
+        } = self.list;
+        Dropdown {
+            lens: self.lens,
+            _kind: PhantomData,
+            list: Choices {
+                choices,
+                renderer: SortedByLabel(renderer),
+                groups,
+                disabled,
+                required,
+                configure,
+            },
+        }
+    }
+
     /// The same drop-down, its choices in the groups `groups` gives them.
     pub fn groups<G2>(self, groups: G2) -> Dropdown<L, M, R, G2, D, K> {
         let Choices {
@@ -1074,6 +1102,33 @@ impl<L, M, R, G, D, K> MultiDropdown<L, M, R, G, D, K> {
             list: Choices {
                 choices,
                 renderer,
+                groups,
+                disabled,
+                required,
+                configure,
+            },
+        }
+    }
+
+    /// The same field, which shows its choices in the order of their labels, those of the [renderer](Self::renderer) it
+    /// has by now, as a dictionary of the component's language orders them (#1847), and not in the one they are given
+    /// in. The empty choice stays first, and the choices of a group in it. What the field takes does not change.
+    pub fn sorted_by_label(self) -> MultiDropdown<L, M, SortedByLabel<R>, G, D, K> {
+        let Choices {
+            choices,
+            renderer,
+            groups,
+            disabled,
+            required,
+            configure,
+            ..
+        } = self.list;
+        MultiDropdown {
+            lens: self.lens,
+            _kind: PhantomData,
+            list: Choices {
+                choices,
+                renderer: SortedByLabel(renderer),
                 groups,
                 disabled,
                 required,

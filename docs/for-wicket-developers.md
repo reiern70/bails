@@ -2499,6 +2499,7 @@ What the sections above do not name, in short; each name's API documentation has
 | A validator that asks the database | `Awaiting::new(check)`, awaited once the others passed (#1151) |
 | Bean validation, `PropertyValidator` | `#[derive(Constrained)]` on the state's type, and the `validator` crate's attributes (#1587) |
 | `EnumChoiceRenderer` | `TextChoices` (#264) |
+| A `ChoiceRenderer` of `Locale.getDisplayCountry`, choices sorted by a `Collator` | `CountryNames`, `LanguageNames` and `sorted_by_label` of the fields (#1847) |
 | `Select` with `SelectOptions` | `DropDownChoice::groups`, `ListChoice::groups` (#1156) |
 | `setNullValid(true)` | `DropDownChoice::optional` (#1157) |
 | `isDisabled(choice, …)`, `setLabelPosition` | `disabled_when` and `label_position` of the choices (#335, #464) |
@@ -2543,7 +2544,7 @@ What the sections above do not name, in short; each name's API documentation has
 
 | Wicket | Bails |
 |---|---|
-| `SignInPanel`, `SignOutPage`, "remember me" | `SignInPanel`, `SignOut`, `SignedOutPage`, `SignInLimit`; `stay_signed_in` with `AppBuilder::sign_in_store` (#1127, #1593) |
+| `SignInPanel`, `SignOutPage`, "remember me" | `SignInPanel`, `SignOut`, `SignedOutPage`, `SignInLimit`, and `AttemptLimit` for other forms (#1874); `stay_signed_in` with `AppBuilder::sign_in_store` (#1127, #1593) |
 | `WicketSessionFilter` | `bails_axum`'s `SessionLayer`, `App::read_session` (#1392) |
 | `DiskDataStore`, `CryptingPageStore` | `BackedStore` over a `FileBacking` or an `EncryptedBacking`; for sessions, `MemorySessionStore::spill` and `spill_encrypted` (#568, #569, #1144) |
 | `WebSocketBehavior.onConnect`, `onClose`, `IWebSocketConnectionRegistry` | `ConnectionListener`, `Pusher::connections` (#1596) |

@@ -7,9 +7,9 @@ use std::marker::PhantomData;
 
 use super::{
     Bounds, Checked, Checks, ChoiceGroup, ChoiceGroups, Constraint, Convert, Converter, DisabledValues, DisabledWhen,
-    Field, FormPart, FormRules, INVALID_CLASS, MessageText, NeverDisabled, OptionalChoice, RESERVED_NAMES,
-    TagAttributes, TypeConverter, Unchecked, Ungrouped, ValidationError, Validator, WithAttributes,
-    WithLabelAttributes, bounds, option_groups::DisabledOrGrouped,
+    Field, FormPart, FormRules, INVALID_CLASS, LabelOrder, MessageText, NeverDisabled, OptionalChoice, RESERVED_NAMES,
+    SortedByLabel, TagAttributes, TypeConverter, Unchecked, Ungrouped, ValidationError, Validator, WithAttributes,
+    WithLabelAttributes, arranged, bounds, option_groups::DisabledOrGrouped,
 };
 use crate::tag_attributes::Tag;
 use crate::{
@@ -919,6 +919,12 @@ pub trait ChoiceRenderer<T>: Send + Sync {
     {
         WithLabelAttributes::new(self, attributes)
     }
+
+    /// What puts the choices in the order of their labels, if the field shows them so.
+    #[doc(hidden)]
+    fn label_order(&self) -> Option<LabelOrder> {
+        None
+    }
 }
 
 /// The `<option>` of a choice.
@@ -1035,6 +1041,22 @@ impl<L, M, R, D, K, W, G> DropDownChoice<L, M, R, D, K, W, G> {
             lens: self.lens,
             choices: self.choices,
             renderer,
+            disabled: self.disabled,
+            required: self.required,
+            checks: self.checks,
+            groups: self.groups,
+            _kind: PhantomData,
+        }
+    }
+
+    /// The same field, which shows its choices in the order of their labels, those of the [renderer](Self::renderer) it
+    /// has by now, as a dictionary of the component's language orders them (#1847), and not in the one they are given
+    /// in. The empty choice stays first, and the choices of a group in it. What the field takes does not change.
+    pub fn sorted_by_label(self) -> DropDownChoice<L, M, SortedByLabel<R>, D, K, W, G> {
+        DropDownChoice {
+            lens: self.lens,
+            choices: self.choices,
+            renderer: SortedByLabel(self.renderer),
             disabled: self.disabled,
             required: self.required,
             checks: self.checks,
@@ -1290,6 +1312,7 @@ impl<L, M, R, D, K, W, G> DropDownChoice<L, M, R, D, K, W, G> {
     {
         expect_element(markup, &["select"], what)?;
         let choices = self.choices.get(state);
+        let choices = arranged(choices, &self.renderer, |choice| self.groups.group(choice), cx);
         let disabled = DisabledValues::of(
             &choices,
             state,

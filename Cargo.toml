@@ -64,6 +64,8 @@ flate2 = "1"
 # feature of `bails`: ICU4X's formatters, with the CLDR data compiled in.
 fixed_decimal = { version = "0.7", default-features = false }
 icu_calendar = { version = "2.4", default-features = false, features = ["compiled_data"] }
+# The order of the labels of choices (#1847).
+icu_collator = { version = "2.4", default-features = false, features = ["compiled_data"] }
 icu_datetime = { version = "2.4", default-features = false, features = ["compiled_data"] }
 icu_decimal = { version = "2.4", default-features = false, features = ["compiled_data"] }
 # Amounts of a currency and percentages (#244). ICU4X keeps their formatters in its experimental crate, whose API a minor

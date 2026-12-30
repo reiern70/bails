@@ -328,6 +328,8 @@ mod groups;
 mod limits;
 mod lists;
 mod mask;
+#[cfg(feature = "formats")]
+mod names;
 mod option_groups;
 mod optional_choice;
 mod outside;
@@ -335,6 +337,7 @@ mod panel;
 mod process;
 pub(crate) mod room;
 mod rules;
+mod sorted_choices;
 mod text_choices;
 mod unshown;
 mod uploaded;
@@ -347,11 +350,11 @@ use crate::ajax::{
     VALIDATE_EVENT,
 };
 use crate::asset::Asset;
-use crate::component::{child_ids_of, child_of, for_each_child_of, no_such_event};
+use crate::component::{child_ids_of, child_of, for_each_child_of, no_such_event, warn_once};
 use crate::handle::{Address, Handle, Named};
 use crate::handler::{Awaited, EventHandler};
 use crate::{
-    BoxFuture, Child, Children, Component, Event, EventContext, Given, Head, Markup, PageContext, RenderContext,
+    BoxFuture, Child, Children, Component, Event, EventContext, Given, Head, Markup, Mode, PageContext, RenderContext,
     Result, WithChildren,
 };
 
@@ -386,6 +389,8 @@ pub use groups::{Check, CheckGroup, CheckGroupSelector, Radio, RadioGroup};
 pub use limits::FormLimits;
 pub use lists::{ListChoice, ListMultipleChoice};
 pub use mask::{Mask, MaskError};
+#[cfg(feature = "formats")]
+pub use names::{CountryNames, LanguageNames};
 pub use option_groups::{ChoiceGroup, ChoiceGroups, Ungrouped};
 pub(crate) use optional_choice::EmptyText;
 pub use optional_choice::OptionalChoice;
@@ -393,6 +398,7 @@ pub(crate) use outside::{Outside, find as outside_button, path as outside_path, 
 pub use panel::FieldPanel;
 pub(crate) use panel::{AroundParts, Reading};
 pub use rules::{Constrained, Constraint, FormRules, Rules};
+pub use sorted_choices::{LabelOrder, SortedByLabel, arranged};
 pub use text_choices::{ChoiceKey, TextChoices};
 pub(crate) use unshown::{Told, note_shown, warn_kept, warn_unshown};
 pub use uploaded::UploadedFile;
@@ -1123,6 +1129,10 @@ impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
 ///
 /// It gets its name, which the browser sends when it submits the form, and `disabled` when it is disabled. Its body
 /// may hold other components, with [`with_children`](Self::with_children).
+///
+/// Without a form around it, nor one named with [`submits`](Self::submits), it has nothing to submit: a click sends no
+/// event, its handler never runs, and development logs a warning (#1849). There, a [`Link`](crate::Link) on the
+/// `<button>` runs a handler.
 pub struct Button<F, C = (), E = NoRefusal> {
     handler: F,
     refused: E,
@@ -1386,6 +1396,16 @@ where
         match &self.form {
             Some(form) => outside::write(form, markup, cx)?,
             None => {
+                if !cx.within_form() && crate::current::mode() == Some(Mode::Development) {
+                    warn_once("button without a form", markup.location(), || {
+                        format!(
+                            "{}: the Button `{}` has no form around it to submit, so its handler never runs; put it in \
+                             a Form, name its form with `submits`, or use a Link",
+                            markup.location(),
+                            cx.path()
+                        )
+                    });
+                }
                 let name = fields::control_name(cx, markup)?;
                 cx.set_bails_attribute("name", &name);
             }

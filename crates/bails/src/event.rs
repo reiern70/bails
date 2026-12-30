@@ -2268,6 +2268,16 @@ impl<'r> EventContext<'r> {
         self.routes.url_of_resource::<R>(params)
     }
 
+    /// The address to count the client's attempts by (#1874), for an [`AttemptLimit`](crate::sign_in::AttemptLimit) or
+    /// a [`SignInLimit`](crate::sign_in::SignInLimit): the [`ClientAddress`](crate::app::ClientAddress), or the
+    /// [`PeerAddress`](crate::app::PeerAddress), its proxy's, when the proxies do not say the client's for certain;
+    /// `None` when the server gives neither.
+    pub fn counted_address(&self) -> Option<std::net::IpAddr> {
+        self.extension::<crate::app::ClientAddress>()
+            .map(|client| client.0)
+            .or_else(|| self.extension::<crate::app::PeerAddress>().map(|peer| peer.0.ip()))
+    }
+
     /// A value the application put into the request's extensions, such as a database pool added with a `tower`
     /// layer; `None` when there is none of type `T`.
     pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&'r T> {

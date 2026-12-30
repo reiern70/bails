@@ -113,12 +113,10 @@
 mod limit;
 
 use std::fmt;
-use std::net::IpAddr;
 use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
 
-use crate::app::{ClientAddress, PeerAddress};
 use crate::component::{child_ids_of, child_of, for_each_child_of};
 use crate::text::Scope;
 use crate::{
@@ -127,7 +125,7 @@ use crate::{
     Result, Template, TextField, Texts, current, template,
 };
 
-pub use limit::{SignInAttempt, SignInLimit};
+pub use limit::{AttemptLimit, SignInAttempt, SignInLimit};
 
 /// The most characters of a user name.
 const MAX_NAME: usize = 256;
@@ -168,6 +166,12 @@ fn text(key: &str) -> String {
             None,
         )
         .expect("Bails has its own texts in each language")
+}
+
+/// What a form past its [`AttemptLimit`] says (#1874), in the request's language: the application's text
+/// `bails-sign-in-limited`, or Bails' own, "Too many attempts. Wait a while before you try again."
+pub fn too_many_attempts() -> String {
+    text("bails-sign-in-limited")
 }
 
 #[template("sign_in/sign_in.html")]
@@ -374,16 +378,11 @@ impl Way {
             password: std::mem::take(&mut state.password),
             stay: self.stays && state.stay,
         };
-        // A client whose address the proxies do not say for certain counts by its proxy's, never by none (#1669).
-        let client: Option<IpAddr> = cx
-            .extension::<ClientAddress>()
-            .map(|client| client.0)
-            .or_else(|| cx.extension::<PeerAddress>().map(|peer| peer.0.ip()));
         let attempt = match &self.limit {
-            Some(limit) => match limit.begin(client, &sent.name) {
+            Some(limit) => match limit.begin(cx.counted_address(), &sent.name) {
                 Some(attempt) => Some(attempt),
                 None => {
-                    cx.error(text("bails-sign-in-limited"));
+                    cx.error(too_many_attempts());
                     return Ok(());
                 }
             },

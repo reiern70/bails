@@ -2,7 +2,7 @@
 //! `setOptionAttributes`: [`WithAttributes`] and [`WithLabelAttributes`].
 
 use super::fields::OPTION;
-use super::{ChoiceRenderer, TagAttributes};
+use super::{ChoiceRenderer, LabelOrder, TagAttributes};
 use crate::{HtmlWriter, RenderContext, Result};
 
 /// The attributes of a choice that also suit an element shown in place of its `<option>`.
@@ -73,6 +73,10 @@ where
     fn label_attributes(&self, choice: &T, cx: &RenderContext<'_>) -> TagAttributes {
         self.renderer.label_attributes(choice, cx)
     }
+
+    fn label_order(&self) -> Option<LabelOrder> {
+        self.renderer.label_order()
+    }
 }
 
 /// A renderer whose radio buttons' or check boxes' labels get attributes from the choice:
@@ -108,5 +112,9 @@ where
 
     fn label_attributes(&self, choice: &T, _cx: &RenderContext<'_>) -> TagAttributes {
         (self.attributes)(choice)
+    }
+
+    fn label_order(&self) -> Option<LabelOrder> {
+        self.renderer.label_order()
     }
 }

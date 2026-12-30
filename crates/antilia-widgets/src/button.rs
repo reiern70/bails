@@ -525,10 +525,11 @@ impl ButtonOptions {
         }
     }
 
-    /// A secondary button of medium size labelled `label`.
+    /// A secondary button of medium size labelled `label`; an empty one is no label, so the template's content stays
+    /// (#1855).
     pub fn new(label: impl Into<String>) -> Self {
         Self {
-            label: Some(label.into()),
+            label: Some(label.into()).filter(|label| !label.is_empty()),
             ..Self::default()
         }
     }

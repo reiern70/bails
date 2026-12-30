@@ -141,6 +141,17 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
   policy; its events and versions are of its own URL. A provider at `/` is the application's home page when none is
   named. In `bails-test`, `assert_page` and `params` know the page there.
+- Choices of countries and of languages by their names, which an application no longer writes (#1847): the renderers
+  `CountryNames` and `LanguageNames` show the codes of ISO 3166-1 and the tags of languages in the page's language, and
+  their `values()` are all of them. And `sorted_by_label()` of every field of choices, those of Bails Widgets too, shows
+  the choices in the order of their labels, as the page's language orders them, whatever renderer they have.
+- Development warns of a `Button` with no form to submit, whose handler never runs (#1849): it wants a form around it,
+  one named with `submits`, or to be a `Link`.
+- `ButtonOptions::new("")` of Bails Widgets writes no empty label, which moved the template's text from the middle of a
+  button drawn with `drawn_as_button` (#1855).
+- `sign_in::AttemptLimit` limits the attempts at anything a form does, such as sending an email (#1874): each one counts,
+  by a key and by the client's address, with a number for each. `EventContext::counted_address` is that address, and
+  `sign_in::too_many_attempts()` the text of the refusal, in four languages.
 - An Ajax update or insert of a component inside an `<svg>` or a `<math>` is read as SVG or MathML, and as HTML inside a
   `<foreignObject>` (#1812): a circle or a row of shapes vanished at its first update, without an error.
 - A style sheet of `asset!` or `bails:asset` brings the files it names with relative URLs, its pictures, its fonts and

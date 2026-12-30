@@ -7,7 +7,8 @@ use std::future::ready;
 use super::fields::{expect_element, render_select};
 use super::{
     Checked, Checks, ChoiceGroups, ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, DropDownChoice, Field,
-    FormPart, NeverDisabled, Unchecked, Ungrouped, ValidationError, default_message, option_groups::DisabledOrGrouped,
+    FormPart, NeverDisabled, SortedByLabel, Unchecked, Ungrouped, ValidationError, arranged, default_message,
+    option_groups::DisabledOrGrouped,
 };
 use crate::{Args, Binding, BoxFuture, Component, Markup, Model, PageContext, Place, RenderContext, Result};
 
@@ -54,6 +55,15 @@ impl<L, M, R, D, K, W, G> OptionalChoice<L, M, R, D, K, W, G> {
     pub fn renderer<R2>(self, renderer: R2) -> OptionalChoice<L, M, R2, D, K, W, G> {
         OptionalChoice {
             choice: self.choice.renderer(renderer),
+        }
+    }
+
+    /// The same field, which shows its choices in the order of their labels, those of the [renderer](Self::renderer) it
+    /// has by now, as a dictionary of the component's language orders them (#1847), and not in the one they are given
+    /// in. The empty choice stays first, and the choices of a group in it. What the field takes does not change.
+    pub fn sorted_by_label(self) -> OptionalChoice<L, M, SortedByLabel<R>, D, K, W, G> {
+        OptionalChoice {
+            choice: self.choice.sorted_by_label(),
         }
     }
 
@@ -190,6 +200,7 @@ where
         expect_element(markup, &["select"], "an OptionalChoice")?;
         let field = &self.choice;
         let choices = field.choices.get(state);
+        let choices = arranged(choices, &field.renderer, |choice| field.groups.group(choice), cx);
         let disabled = DisabledOrGrouped(&field.disabled, &field.groups);
         let disabled = DisabledValues::of(&choices, state, &field.renderer, &disabled);
         // A value that is no choice any more shows none chosen, as the browser would choose the first.

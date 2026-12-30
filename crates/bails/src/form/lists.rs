@@ -6,8 +6,8 @@ use std::future::ready;
 use super::fields::{expect_element, render_select};
 use super::{
     CheckBoxMultipleChoice, Checked, Checks, ChoiceGroups, ChoiceRenderer, DisabledValues, DisabledWhen,
-    DisplayChoices, DropDownChoice, Field, FormPart, NeverDisabled, Unchecked, Ungrouped, ValidationError,
-    option_groups::DisabledOrGrouped,
+    DisplayChoices, DropDownChoice, Field, FormPart, NeverDisabled, SortedByLabel, Unchecked, Ungrouped,
+    ValidationError, arranged, option_groups::DisabledOrGrouped,
 };
 use crate::{Binding, BoxFuture, Component, Markup, Model, PageContext, Place, RenderContext, Result};
 
@@ -56,6 +56,16 @@ impl<L, M, R, D, K, W, G> ListChoice<L, M, R, D, K, W, G> {
     pub fn renderer<R2>(self, renderer: R2) -> ListChoice<L, M, R2, D, K, W, G> {
         ListChoice {
             choice: self.choice.renderer(renderer),
+            rows: self.rows,
+        }
+    }
+
+    /// The same field, which shows its choices in the order of their labels, those of the [renderer](Self::renderer) it
+    /// has by now, as a dictionary of the component's language orders them (#1847), and not in the one they are given
+    /// in. The empty choice stays first, and the choices of a group in it. What the field takes does not change.
+    pub fn sorted_by_label(self) -> ListChoice<L, M, SortedByLabel<R>, D, K, W, G> {
+        ListChoice {
+            choice: self.choice.sorted_by_label(),
             rows: self.rows,
         }
     }
@@ -232,6 +242,17 @@ impl<L, M, R, D, K, W, G> ListMultipleChoice<L, M, R, D, K, W, G> {
         }
     }
 
+    /// The same field, which shows its choices in the order of their labels, those of the [renderer](Self::renderer) it
+    /// has by now, as a dictionary of the component's language orders them (#1847), and not in the one they are given
+    /// in. The empty choice stays first, and the choices of a group in it. What the field takes does not change.
+    pub fn sorted_by_label(self) -> ListMultipleChoice<L, M, SortedByLabel<R>, D, K, W, G> {
+        ListMultipleChoice {
+            choice: self.choice.sorted_by_label(),
+            rows: self.rows,
+            groups: self.groups,
+        }
+    }
+
     /// The same list, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
     pub fn disabled_when<D2>(self, disabled: D2) -> ListMultipleChoice<L, M, R, D2, K, W, G> {
         ListMultipleChoice {
@@ -313,6 +334,7 @@ where
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["select"], "a ListMultipleChoice")?;
         let choices = self.choice.choices.get(state);
+        let choices = arranged(choices, &self.choice.renderer, |choice| self.groups.group(choice), cx);
         let disabled = DisabledOrGrouped(&self.choice.disabled, &self.groups);
         let disabled = DisabledValues::of(&choices, state, &self.choice.renderer, &disabled);
         let chosen = disabled.shown_several(cx.input(), self.choice.held(state));

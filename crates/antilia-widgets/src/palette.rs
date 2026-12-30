@@ -38,7 +38,9 @@ use std::future::ready;
 use std::marker::PhantomData;
 
 use bails::asset::Asset;
-use bails::form::{ChoiceRenderer, DisplayChoices, Field, FormPart, TagAttributes, ValidationError};
+use bails::form::{
+    ChoiceRenderer, DisplayChoices, Field, FormPart, SortedByLabel, TagAttributes, ValidationError, arranged,
+};
 use bails::markup::{Element, ElementKind};
 use bails::{
     Binding, BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Markup, Model, PageContext, Place,
@@ -308,6 +310,24 @@ impl<L, M, R, D, K> Palette<L, M, R, D, K> {
         }
     }
 
+    /// The same field, which shows its choices in the order of their labels, those of the [renderer](Self::renderer) it
+    /// has by now, as a dictionary of the component's language orders them (#1847), and not in the one they are given
+    /// in. The empty choice stays first. What the field takes does not change.
+    pub fn sorted_by_label(self) -> Palette<L, M, SortedByLabel<R>, D, K> {
+        Palette {
+            lens: self.lens,
+            _kind: PhantomData,
+            choices: self.choices,
+            renderer: SortedByLabel(self.renderer),
+            disabled: self.disabled,
+            ordered: self.ordered,
+            numbered: self.numbered,
+            required: self.required,
+            matcher: self.matcher,
+            configure: self.configure,
+        }
+    }
+
     /// The same palette, the choices `disabled` says disabled.
     pub fn disabled_choices<D2>(self, disabled: D2) -> Palette<L, M, R, D2, K> {
         Palette {
@@ -415,9 +435,7 @@ where
         let id = cx
             .markup_id(markup)
             .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} writes no element", markup.location())))?;
-        let entries: Vec<Entry> = self
-            .choices
-            .get(state)
+        let entries: Vec<Entry> = arranged(self.choices.get(state), &self.renderer, |_| (), cx)
             .iter()
             .map(|choice| Entry {
                 value: self.renderer.value(choice),

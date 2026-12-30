@@ -8,7 +8,7 @@ use std::marker::PhantomData;
 use super::fields::{WRITTEN, control_name, expect_element};
 use super::{
     Checked, Checks, ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, Field, FormPart, INVALID_CLASS,
-    NeverDisabled, TagAttributes, Unchecked, ValidationError,
+    NeverDisabled, SortedByLabel, TagAttributes, Unchecked, ValidationError, arranged,
 };
 use crate::tag_attributes::Tag;
 use crate::{Binding, BoxFuture, Component, HtmlWriter, Markup, Model, PageContext, Place, RenderContext, Result};
@@ -93,6 +93,22 @@ impl<L, M, R, D, K, W> RadioChoice<L, M, R, D, K, W> {
         }
     }
 
+    /// The same field, which shows its choices in the order of their labels, those of the [renderer](Self::renderer) it
+    /// has by now, as a dictionary of the component's language orders them (#1847), and not in the one they are given
+    /// in. The empty choice stays first. What the field takes does not change.
+    pub fn sorted_by_label(self) -> RadioChoice<L, M, SortedByLabel<R>, D, K, W> {
+        RadioChoice {
+            lens: self.lens,
+            choices: self.choices,
+            renderer: SortedByLabel(self.renderer),
+            disabled: self.disabled,
+            required: self.required,
+            position: self.position,
+            checks: self.checks,
+            _kind: PhantomData,
+        }
+    }
+
     /// The same radio buttons, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
     pub fn disabled_when<D2>(self, disabled: D2) -> RadioChoice<L, M, R, D2, K, W> {
         RadioChoice {
@@ -169,7 +185,7 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let choices = self.choices.get(state);
+        let choices = arranged(self.choices.get(state), &self.renderer, |_| (), cx);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
         let held = self.lens.read(state, |value| self.renderer.value(value));
         let chosen = HashSet::from_iter(disabled.shown_one(cx.input(), held));
@@ -325,6 +341,22 @@ impl<L, M, R, D, K, W> CheckBoxMultipleChoice<L, M, R, D, K, W> {
         }
     }
 
+    /// The same field, which shows its choices in the order of their labels, those of the [renderer](Self::renderer) it
+    /// has by now, as a dictionary of the component's language orders them (#1847), and not in the one they are given
+    /// in. The empty choice stays first. What the field takes does not change.
+    pub fn sorted_by_label(self) -> CheckBoxMultipleChoice<L, M, SortedByLabel<R>, D, K, W> {
+        CheckBoxMultipleChoice {
+            lens: self.lens,
+            choices: self.choices,
+            renderer: SortedByLabel(self.renderer),
+            disabled: self.disabled,
+            required: self.required,
+            position: self.position,
+            checks: self.checks,
+            _kind: PhantomData,
+        }
+    }
+
     /// The same check boxes, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
     pub fn disabled_when<D2>(self, disabled: D2) -> CheckBoxMultipleChoice<L, M, R, D2, K, W> {
         CheckBoxMultipleChoice {
@@ -403,7 +435,7 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let choices = self.choices.get(state);
+        let choices = arranged(self.choices.get(state), &self.renderer, |_| (), cx);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
         let chosen = disabled.shown_several(cx.input(), self.held(state));
         render_group(
