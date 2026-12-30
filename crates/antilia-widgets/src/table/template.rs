@@ -498,6 +498,47 @@ pub(crate) fn fill(template: &str, data: &Value, meta: &Value) -> String {
     out
 }
 
+/// The paths of a row's values that `template` takes as [`fill`] and a check box fill it, each as written with its field's
+/// name first; those of `meta` are left out.
+pub(super) fn paths(template: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut kept = 0usize;
+    for token in tokens(template) {
+        let (raw, fields) = match &token {
+            Token::End { tag, .. } => {
+                kept = kept.saturating_sub(usize::from(tag == "template"));
+                continue;
+            }
+            Token::Text(raw) => (*raw, &[][..]),
+            Token::Start { raw, attributes, .. } => (*raw, &attributes[..]),
+        };
+        if kept == 0 {
+            let mut rest = raw;
+            while let Some(at) = rest.find("{{") {
+                rest = &rest[at..];
+                let length = placeholder(rest).map_or(1, |(path, _, length)| {
+                    found.push(path);
+                    length
+                });
+                rest = &rest[length..];
+            }
+            for attribute in fields {
+                if matches!(attribute.name.as_str(), CLASS_FIELD | CHECKED_FIELD)
+                    && let Some((_, path)) = &attribute.value
+                    && let Some(at) = raw.find(path.as_str())
+                {
+                    found.push(&raw[at..at + path.len()]);
+                }
+            }
+        }
+        if matches!(&token, Token::Start { tag, self_closing: false, .. } if tag == "template") {
+            kept += 1;
+        }
+    }
+    found.retain(|path| !path.is_empty() && !path.starts_with('@'));
+    found
+}
+
 /// Whether the tag of `attribute` is written anew as it is filled: a filled `href`, `class` or `data-antilia-copy`, or
 /// `data-dt-class`.
 fn is_checked(attribute: &Attribute) -> bool {
@@ -798,6 +839,13 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn the_paths_of_a_template_are_those_of_the_row_it_fills() {
+        let template = "<a href=\"?id={{id}}\" data-dt-class=\"kind\">{{{ name.first }}} {{@number}} {{}}</a>\
+                        <input data-dt-checked=done><template>{{kept}}</template>{{last}}";
+        assert_eq!(paths(template), ["id", "kind", "name.first", "done", "last"]);
+    }
 
     #[test]
     fn a_placeholder_is_renamed_and_no_other() {

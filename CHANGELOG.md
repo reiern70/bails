@@ -107,6 +107,35 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   gives none (#1871): `title = Rooms of { $owner }` passed it, and `App::reload_texts`, and the page answered 500. To
   do, where a language has no use for an argument the others take, other than the `label` and `input` of a validation's
   message: name it in a selector whose only variant is the default one.
+- The guide of the CRUD panel (`docs/crud.md`) is one program that compiles, and CI runs its test (#1824). It gave the
+  types of an older version, and told of a second table the page no longer has.
+- **Bails Widgets**: in development, a table's cell that takes a field its rows do not have, as `{{public}}` of rows with
+  `is_public`, fails the page (#1825), and the error names the column and the fields there are. The cell was empty, and
+  nothing said so; it still is in production. To do: correct the templates the error names.
+- **Bails Widgets**: a button among the fields of a `Crud`'s form that keeps the input or skips its checks, as an «Add a
+  line», runs its handler on the record and leaves the dialog open (#1836); the panel saved the record, and closed. Enter
+  in a field saves, though such a button comes before «Save».
+- A rule of the application's own refuses to save or to delete a record with its reason, which the `Crud` shows in place
+  of its own text (#1835): `Refusal::because(Text::new("last-product"))` in a provider's `Saved::Refused` or
+  `Written::Refused`, or as the error of an `after_save` or a `before_delete` of `SqlCrud`. To do: `Written::Refused` holds
+  a `Refusal` now, so match `Written::Refused(_)` and give `Written::Refused(Refusal::default())`; a `Refusal` written
+  with its fields takes `reason: None`; `Written` is no longer `Copy`, nor are it, `Saved` and `Refusal` `Eq` and `Hash`.
+- **Bails Widgets**: `Crud::permits_record` says of each record whether it may be edited or deleted (#1834), as an
+  administrator's or the user's own: its row has no such action, and the panel asks again, of the record as it is
+  stored, before it writes. `permits` says it of all of them.
+- **Bails Widgets**: the columns of an `AntiliaTable`, so of a `Crud`, that opened without rows grow for those that come
+  (#1832), as the first record added or a pushed one; their cells were cut, and «Delete» was out of sight, until the page
+  loaded again.
+- The guide of the CRUD panel tells how the choices of a form's field come from the database without a copy in the record
+  (#1837): a `Loader` loads them for the request that shows or takes them, `Dropdown::new(…, Load::new(Suppliers, …))`
+  with `.loads(Suppliers)`.
+- **Bails Widgets**: a `Crud` that permits only `Write::Delete` needs no element and no component for the form's fields
+  (#1838).
+- **Bails Widgets**: `AntiliaTable::row_attributes` gives the whole row a class, or attributes, by its data (#1839), as
+  `DataTable::row_attributes` does: that of a message that failed. Not for a table whose rows are read as JSON, which
+  renders an error with it. A table of your own writes them with `TagAttributes::write_row`.
+- The documentation of `Crud` tells how each of two panels of a page words its own dialogs, and that `confirm_discard`
+  sees the changes of fields alone, until an element with `data-modified="true"` tells of others (#1840).
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
