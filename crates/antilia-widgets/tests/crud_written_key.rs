@@ -94,6 +94,7 @@ impl CrudProvider for Codes {
                     } else {
                         vec!["hidden".to_owned()]
                     },
+                    reason: None,
                 }));
             }
         }
@@ -120,7 +121,7 @@ impl CrudProvider for Codes {
     }
 
     async fn delete(&self, _: &String, _: u64, _: &PageContext<'_>) -> Result<Written> {
-        Ok(Written::Refused)
+        Ok(Written::Refused(Refusal::default()))
     }
 }
 

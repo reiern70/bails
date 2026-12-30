@@ -96,6 +96,9 @@ macro_rules! fields {
 /// the table's HTML: the fields of the row its cells use, the key a click on its header sorts the rows by, if it does,
 /// and the text of its header. Its cells, its CSS class and its footer are written in the table's HTML.
 ///
+/// A cell's template that takes a field the rows do not have, as `{{public}}` of rows with `is_public`, fails the page in
+/// development, which names the column, and shows nothing in production.
+///
 /// It renders the column's header cell, which the table asks of it with [`Headers`] for the state: a column of other
 /// rows than the table's does not compile.
 ///

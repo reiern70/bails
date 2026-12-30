@@ -981,6 +981,29 @@ describe('answers', () => {
 		expect(added.map((element) => element.id)).toEqual(['bails-list:b', 'bails-list:d', 'bails-list:e']);
 	});
 
+	test('an update and an insert inside an <svg> and a <math> are elements of theirs (#1812)', async () => {
+		page(`${COUNTER}<svg><circle id="bails-lamp"/><g id="bails-dots"></g></svg><math id="bails-sum"><mn id="bails-n">1</mn></math>`);
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({
+				v: 1,
+				updates: [
+					{ id: 'bails-lamp', html: '<circle id="bails-lamp" fill="red"/>' },
+					{ id: 'bails-dots:1', html: '<circle id="bails-dots:1"/>', place: { into: 'bails-dots' } },
+					{ id: 'bails-n', html: '<mn id="bails-n">2</mn>' },
+					{ id: 'bails-m', html: '<mi id="bails-m">x</mi>', place: { into: 'bails-sum' } }
+				]
+			})
+		);
+		await settle();
+
+		const space = (id: string) => document.getElementById(id)!.namespaceURI;
+		expect(document.getElementById('bails-lamp')!.getAttribute('fill')).toBe('red');
+		expect([space('bails-lamp'), space('bails-dots:1')]).toEqual(Array(2).fill('http://www.w3.org/2000/svg'));
+		expect([space('bails-n'), space('bails-m')]).toEqual(Array(2).fill('http://www.w3.org/1998/Math/MathML'));
+	});
+
 	test("an enclosure's id, its child's markup id with `:` and `~`, which a CSS selector would read as combinators, is found (#158)", async () => {
 		const id = 'bails-card:note~enclosure';
 		page(`${COUNTER}<template id="${id}" data-bails-placeholder></template>`);

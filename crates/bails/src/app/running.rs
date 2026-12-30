@@ -14,7 +14,7 @@ use super::push::Hub;
 use super::{App, Inner, panics, security};
 use crate::clock::Instant;
 use crate::lifecycle::{SessionEnd, SessionEvent, tell_sessions};
-use crate::push::Timer;
+use crate::push::{Push, Timer};
 use crate::session::Told;
 use crate::{BoxFuture, Result, SessionId, SessionKey};
 
@@ -257,6 +257,51 @@ impl App {
         }
     }
 
+    /// Ends the session `session` names, whoever's it is and from wherever this runs (#1876), as when an administrator
+    /// signs a user out: what it keeps is gone, and the states of its pages, on every server that shares the stores. Its
+    /// pages that have a connection for pushes load again at once, on any server, and the others at their next request,
+    /// all as a visitor's who never signed in: the [access rule](crate::access) sends them to sign in. With a
+    /// [session guard](crate::AppBuilder::session_guard), they go to its page. The session listeners hear
+    /// [`SessionEnd::Revoked`].
+    ///
+    /// The key is the one [`PageConnection::session_key`](crate::lifecycle::PageConnection::session_key), the
+    /// [session listeners](crate::lifecycle#sessions) and the contexts give. A handler has the application from
+    /// [`current::request`](crate::current::request):
+    ///
+    /// ```
+    /// use bails::{Error, ErrorKind, Result, SessionKey, current};
+    ///
+    /// /// What an administrator's button does with the key of a row.
+    /// async fn sign_out(session: &SessionKey) -> Result<bool> {
+    ///     let request = current::request().ok_or_else(|| Error::new(ErrorKind::Internal, "no request"))?;
+    ///     request.app().end_session(session).await
+    /// }
+    /// ```
+    ///
+    /// `false` when no session that lives has the key: it ended already, or a login renewed it, which gave it another.
+    /// A user who [stays signed in](crate::SignInStore) is signed in again by their browser, unless the application
+    /// forgets that in its store too. The request's own session ends with
+    /// [`EventContext::end_session`](crate::EventContext::end_session).
+    ///
+    /// It looks through the ids of the store's sessions ([`SessionStore::find`](crate::SessionStore::find)), so it is no
+    /// work for each request. An error when the store fails, or cannot tell, as a
+    /// [`SealedSessionStore`](crate::SealedSessionStore), whose sessions the browsers keep.
+    pub async fn end_session(&self, session: &SessionKey) -> Result<bool> {
+        let inner = &self.inner;
+        let store = &inner.sessions.store;
+        let is = |id: &SessionId| inner.session_key(id) == *session;
+        let Some(id) = store.find(&is).await? else {
+            return Ok(false);
+        };
+        if !store.take(&id).await? {
+            return Ok(false);
+        }
+        inner.tell_ended(&id, SessionEnd::Revoked, None);
+        inner.pusher.send(session.clone(), Push::refused());
+        inner.store.remove_session(&id).await?;
+        Ok(true)
+    }
+
     /// Stops the application (#181): its sweep of the sessions ends, its connection listeners hear every page still
     /// connected end, as [`Stopped`](crate::lifecycle::ConnectionEnd::Stopped) (#1596), and its application listeners'
     /// [`stopping`](crate::lifecycle::ApplicationListener::stopping) run, in order, each within the application's
@@ -311,7 +356,7 @@ impl Inner {
         if self.session_listeners.is_empty() {
             return;
         }
-        let event = SessionEvent::new(self.session_key(id), self.sessions.ty, extensions);
+        let event = SessionEvent::new(self.session_key(id), &self.sessions.types, extensions);
         tell_sessions(&self.session_listeners, self.forward_panics, |listener| {
             listener.ended(&event, end);
         });
@@ -328,7 +373,7 @@ impl Inner {
         let Some((id, saved)) = &told.saved else {
             return;
         };
-        let event = SessionEvent::new(self.session_key(id), self.sessions.ty, Some(extensions)).saved(Some(saved));
+        let event = SessionEvent::new(self.session_key(id), &self.sessions.types, Some(extensions)).saved(Some(saved));
         let tell = |tell: &dyn Fn(&dyn crate::lifecycle::SessionListener)| {
             tell_sessions(&self.session_listeners, self.forward_panics, tell);
         };

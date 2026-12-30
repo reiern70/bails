@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use crate::clock::Instant;
 
+use bails_template::css;
 use bytes::Bytes;
 
 use super::{Asset, integrity_of, made};
@@ -33,6 +34,11 @@ impl File {
     /// The file `file` of the crate in `crate_dir`.
     pub const fn new(file: &'static str, crate_dir: &'static str) -> Self {
         Self { file, crate_dir }
+    }
+
+    /// Whether it is `file`, a canonical path.
+    pub(super) fn is(&self, file: &Path) -> bool {
+        Path::new(self.file) == file
     }
 }
 
@@ -61,6 +67,8 @@ struct Seen {
     looked: Option<Instant>,
     /// Its modification time and length then.
     stamp: Option<Stamp>,
+    /// The URLs, then, of the files a style sheet names (#1813).
+    files: Vec<&'static str>,
     /// What it held, when it differed from the compiled asset.
     changed: Option<Changed>,
     /// Whether it is outside its crate's directory, and so never read.
@@ -76,14 +84,30 @@ static CHANGES: AtomicUsize = AtomicUsize::new(0);
 /// `asset`, whose file is `source`, as its file is now, when it differs from the compiled asset; the file is looked
 /// at when `poll` passed since the last time.
 pub(crate) fn changed(asset: &Asset, source: &'static File, poll: Duration) -> Option<Changed> {
+    // Before the lock, which each of them takes.
+    let files: Vec<&'static str> = asset
+        .files
+        .iter()
+        .map(
+            |(_, file)| match file.source.and_then(|source| changed(file, source, poll)) {
+                Some(changed) => changed.url,
+                None => file.made().0.as_str(),
+            },
+        )
+        .collect();
     let mut all = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
     let seen = all.entry(std::ptr::from_ref(source) as usize).or_insert_with(|| Seen {
         file: source.file,
         ..Seen::default()
     });
     let now = Instant::now();
-    if !seen.outside && seen.looked.is_none_or(|looked| now.duration_since(looked) >= poll) {
+    let another = seen.files != files;
+    if !seen.outside && (another || seen.looked.is_none_or(|looked| now.duration_since(looked) >= poll)) {
         seen.looked = Some(now);
+        if another {
+            seen.files = files;
+            seen.stamp = None;
+        }
         look(asset, source, seen);
     }
     seen.changed.clone()
@@ -133,6 +157,7 @@ fn look(asset: &Asset, source: &File, seen: &mut Seen) {
             return;
         }
     };
+    let bytes = with_files(asset, &seen.files, bytes);
     let (url, etag) = made(name, &bytes, asset.hashed);
     if etag == asset.etag() {
         seen.changed = None;
@@ -153,6 +178,42 @@ fn look(asset: &Asset, source: &File, seen: &mut Seen) {
         integrity: leak(integrity_of(&bytes)),
         bytes: Bytes::from(bytes),
     });
+}
+
+/// The style sheet `bytes` with the URLs of the files it names, `urls` in the order of the asset's (#1813).
+fn with_files(asset: &Asset, urls: &[&str], bytes: Vec<u8>) -> Vec<u8> {
+    if super::bundle::main_type(asset.content_type) != "text/css" {
+        return bytes;
+    }
+    let written = std::str::from_utf8(&bytes)
+        .map_err(|_| "it is not UTF-8".to_owned())
+        .and_then(|text| {
+            css::rewrite(text, &mut |path| {
+                let Some(at) = asset.files.iter().position(|(written, _)| *written == path) else {
+                    tracing::warn!(
+                        asset = asset.name(),
+                        "the style sheet names `{path}` since it was compiled: build the application again to serve it"
+                    );
+                    return Ok(None);
+                };
+                // The last segment has the hash; the folders stay as the sheet writes them.
+                let file = urls[at].rsplit('/').next().unwrap_or_default();
+                Ok(Some(match path.rsplit_once('/') {
+                    Some((folder, _)) => format!("{folder}/{file}"),
+                    None => file.to_owned(),
+                }))
+            })
+        });
+    match written {
+        Ok(written) => written.into_bytes(),
+        Err(problem) => {
+            tracing::warn!(
+                asset = asset.name(),
+                "development mode cannot read the URLs of the style sheet, so it serves it as it is: {problem}"
+            );
+            bytes
+        }
+    }
 }
 
 fn leak(text: String) -> &'static str {

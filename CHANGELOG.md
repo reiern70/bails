@@ -107,6 +107,35 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   gives none (#1871): `title = Rooms of { $owner }` passed it, and `App::reload_texts`, and the page answered 500. To
   do, where a language has no use for an argument the others take, other than the `label` and `input` of a validation's
   message: name it in a selector whose only variant is the default one.
+- The guide of the CRUD panel (`docs/crud.md`) is one program that compiles, and CI runs its test (#1824). It gave the
+  types of an older version, and told of a second table the page no longer has.
+- **Bails Widgets**: in development, a table's cell that takes a field its rows do not have, as `{{public}}` of rows with
+  `is_public`, fails the page (#1825), and the error names the column and the fields there are. The cell was empty, and
+  nothing said so; it still is in production. To do: correct the templates the error names.
+- **Bails Widgets**: a button among the fields of a `Crud`'s form that keeps the input or skips its checks, as an «Add a
+  line», runs its handler on the record and leaves the dialog open (#1836); the panel saved the record, and closed. Enter
+  in a field saves, though such a button comes before «Save».
+- A rule of the application's own refuses to save or to delete a record with its reason, which the `Crud` shows in place
+  of its own text (#1835): `Refusal::because(Text::new("last-product"))` in a provider's `Saved::Refused` or
+  `Written::Refused`, or as the error of an `after_save` or a `before_delete` of `SqlCrud`. To do: `Written::Refused` holds
+  a `Refusal` now, so match `Written::Refused(_)` and give `Written::Refused(Refusal::default())`; a `Refusal` written
+  with its fields takes `reason: None`; `Written` is no longer `Copy`, nor are it, `Saved` and `Refusal` `Eq` and `Hash`.
+- **Bails Widgets**: `Crud::permits_record` says of each record whether it may be edited or deleted (#1834), as an
+  administrator's or the user's own: its row has no such action, and the panel asks again, of the record as it is
+  stored, before it writes. `permits` says it of all of them.
+- **Bails Widgets**: the columns of an `AntiliaTable`, so of a `Crud`, that opened without rows grow for those that come
+  (#1832), as the first record added or a pushed one; their cells were cut, and «Delete» was out of sight, until the page
+  loaded again.
+- The guide of the CRUD panel tells how the choices of a form's field come from the database without a copy in the record
+  (#1837): a `Loader` loads them for the request that shows or takes them, `Dropdown::new(…, Load::new(Suppliers, …))`
+  with `.loads(Suppliers)`.
+- **Bails Widgets**: a `Crud` that permits only `Write::Delete` needs no element and no component for the form's fields
+  (#1838).
+- **Bails Widgets**: `AntiliaTable::row_attributes` gives the whole row a class, or attributes, by its data (#1839), as
+  `DataTable::row_attributes` does: that of a message that failed. Not for a table whose rows are read as JSON, which
+  renders an error with it. A table of your own writes them with `TagAttributes::write_row`.
+- The documentation of `Crud` tells how each of two panels of a page words its own dialogs, and that `confirm_discard`
+  sees the changes of fields alone, until an element with `data-modified="true"` tells of others (#1840).
 - **The page that answers a path, chosen at each request** (#1811), as Wicket's `getHomePage()` for a home page that
   depends on the user: `AppBuilder::mount_provider::<Home>("/")` mounts a `PageProvider`, whose `page` gives a mounted
   page with its parameters. The page answers at the provider's URL, without a redirect, with its own access, HTTPS and
@@ -123,6 +152,20 @@ breaking. The minimum supported Rust version is raised only in a minor version.
 - `sign_in::AttemptLimit` limits the attempts at anything a form does, such as sending an email (#1874): each one counts,
   by a key and by the client's address, with a number for each. `EventContext::counted_address` is that address, and
   `sign_in::too_many_attempts()` the text of the refusal, in four languages.
+- An Ajax update or insert of a component inside an `<svg>` or a `<math>` is read as SVG or MathML, and as HTML inside a
+  `<foreignObject>` (#1812): a circle or a row of shapes vanished at its first update, without an error.
+- A style sheet of `asset!` or `bails:asset` brings the files it names with relative URLs, its pictures, its fonts and
+  the sheets it imports (#1813): each is compiled in and served, and the sheet has its URL with its hash. They were not
+  found. To do: a file such a sheet names that is not there does not compile any more; put it next to the sheet, write
+  its URL from the root, or make the sheet with `Asset::new`, which serves it as it is given.
+- A template names a picture next to it in its markup alone, `<img alt="Shop" bails:asset="logo.png">` (#1814), and so a
+  `<source>`, a `<video>`, its poster with `bails:asset-poster`, an `<audio>`, a `<track>`, an `<a>` to a file such as a
+  PDF, a `<link rel="icon">` and a `<link rel="preload">`: the file is compiled in and served with its hash, in the form
+  of the page's language and style. `bails-convert` writes it for the files in a `<wicket:link>`. `asset!` knows more
+  extensions, as those of sound, video and PDF.
+- `bails:srcset` on an `<img>` or a `<source>`, and `bails:imagesrcset` on a `<link rel="preload" as="image">`, put the
+  application's base path before each path of the list, as `bails:src` does before its one (#1815). A list a browser
+  would not read whole does not compile.
 - `bails::format` writes a moment in a time zone, `DateTime::in_zone(moment, &zone)`, and `Arg::in_zone` gives it to a
   text; and a month with its year, `Month`: «December 2026», «diciembre de 2026» (#1872).
 - `bails-test`: the tester loads the content of a lazy panel into its page (#1816), as Wicket's
@@ -136,6 +179,18 @@ breaking. The minimum supported Rust version is raised only in a minor version.
   passed (#1883), so a test of an application built elsewhere need not wait for its `push_grace`.
 - `bails-test`: what `fire_with` sends of a field, as its `on_update` takes it, stays in the tester's page (#1891), as
   in a browser: the form filled next sends it, where a test had to fill it in twice.
+- The check of a `SignInPanel` can answer that the password is right and something is still owed (#1873), as a code, a new
+  password or terms to accept: it redirects to the page of that step and gives `Checked::Owes`, and nobody is signed in
+  until that page does it. `Credentials::stay` tells that page whether the user asked to stay signed in. To do: nothing,
+  as a check may still give `Option<String>`.
+- `AppBuilder::module_session::<S>("name")` keeps a type of a module's own in the session (#1875), beside the
+  application's and the other modules', read and changed as those: `cx.session::<S>()`. Bails writes **session format 7**
+  for it, which 0.2.0 does not read. To do, only where servers of both versions run at once: deploy first with
+  `session_format(6)`, then without; `docs/hosting.md` says how.
+- `App::end_session(&key)` ends the session of another user (#1876), as an administrator does: it is gone from the store,
+  with its pages' states, and its open pages load again at once, on every server. A handler has the application from
+  `current::request()`'s `app()`. `AccessContext::session_key` and `current::request()`'s `session_key` give the key too.
+  To do, for a `SessionStore` of your own: write its `find`, without which `end_session` answers an error.
 
 ## 0.2.0 (2026-12-26)
 

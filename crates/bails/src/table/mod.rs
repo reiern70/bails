@@ -337,6 +337,34 @@ const TAG: Tag = Tag {
     written: &[],
 };
 
+/// The tag of a row that a component of another crate writes.
+const ROW: Tag = Tag {
+    what: "a row of a table",
+    element: "tr",
+    written: &["data-key", "data-number"],
+};
+
+impl TagAttributes {
+    /// Writes the component's own classes, `class`, then these and the attributes into the start tag of a row's `<tr>`,
+    /// for a table that writes its rows itself (#1839). It fails on the attributes [`attribute`](Self::attribute) may
+    /// not give, and on the `data-key` and `data-number` of such a table.
+    ///
+    /// ```
+    /// use bails::HtmlWriter;
+    /// use bails::table::TagAttributes;
+    ///
+    /// let mut out = HtmlWriter::new();
+    /// out.markup("<tr");
+    /// TagAttributes::new().class("failed").write_row("even", &mut out)?;
+    /// out.markup(">");
+    /// assert_eq!(out.into_string(), "<tr class=\"even failed\">");
+    /// # Ok::<(), bails::Error>(())
+    /// ```
+    pub fn write_row(&self, class: &str, out: &mut HtmlWriter) -> Result<()> {
+        self.write(&ROW, Some(class), out)
+    }
+}
+
 /// What gives the attributes of a row.
 type RowAttributesFn<R> = dyn Fn(&R) -> TagAttributes + Send + Sync;
 

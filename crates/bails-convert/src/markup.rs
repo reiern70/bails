@@ -1,5 +1,6 @@
 //! The markup of one template: Wicket's tags and attributes replaced by Bails', and everything else kept as written.
 
+use bails_template::assets;
 use bails_template::html::{self, Attribute, Element, Error};
 use bails_template::template::{CAPTION_TYPES, takes_no_text};
 
@@ -483,13 +484,17 @@ impl Converter<'_> {
                     "the Content-Security-Policy of Bails refuses a `style` in the markup: use a class",
                 );
             } else if linked && (name == "href" || name == "src") && is_beside(value) {
-                self.linked(attribute, value);
+                self.linked(tag, attribute, value);
             }
         }
     }
 
-    /// Notes a link that `<wicket:link>` resolved.
-    fn linked(&mut self, attribute: &Attribute, value: &str) {
+    /// Converts a file that `<wicket:link>` resolved to a `bails:asset` where Bails has one, and notes any other link.
+    fn linked(&mut self, tag: &Element, attribute: &Attribute, value: &str) {
+        if is_asset(tag, value) {
+            self.edit(attribute.offset, attribute.end, format!("bails:asset=\"{value}\""));
+            return;
+        }
         let file = value.split(['?', '#']).next().unwrap_or(value);
         let class = file.rsplit('/').next().unwrap_or(file);
         let message = match class.strip_suffix(".html") {
@@ -634,6 +639,17 @@ fn is_caption(tag: &Element) -> bool {
     let kind = tag.attributes.iter().find(|a| a.name.eq_ignore_ascii_case("type"));
     let kind = kind.and_then(|kind| kind.value.as_deref()).unwrap_or("");
     tag.is("input") && CAPTION_TYPES.iter().any(|caption| caption.eq_ignore_ascii_case(kind))
+}
+
+/// Whether the file at `path`, next to the template, is one that `tag` names with `bails:asset`.
+fn is_asset(tag: &Element, path: &str) -> bool {
+    let content_type = path
+        .rsplit_once('.')
+        .and_then(|(_, extension)| assets::content_type(extension));
+    let named = ["img", "source", "video", "audio", "track", "a"]
+        .iter()
+        .any(|name| tag.name.eq_ignore_ascii_case(name));
+    named && content_type.is_some() && assets::path_problem(path).is_none()
 }
 
 /// Whether `url` is a path from the file it is in.
@@ -826,9 +842,13 @@ mod tests {
             "bails:page=\"orders\"",
         );
         noted(
-            r#"<wicket:link><img src="logo.png"></wicket:link>"#,
-            r#"<img src="logo.png">"#,
+            r#"<wicket:link><img src="../logo.png"></wicket:link>"#,
+            r#"<img src="../logo.png">"#,
             "from the class's folder",
+        );
+        quiet(
+            r#"<wicket:link><img alt="" src="img/logo.png"><a href="terms.pdf">T</a></wicket:link>"#,
+            r#"<img alt="" bails:asset="img/logo.png"><a bails:asset="terms.pdf">T</a>"#,
         );
     }
 

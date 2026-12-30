@@ -173,7 +173,7 @@ pub(crate) struct SessionEndPush {
 
 impl SessionListener for SessionEndPush {
     fn ended(&self, session: &SessionEvent<'_>, end: SessionEnd) {
-        if matches!(end, SessionEnd::Expired | SessionEnd::Evicted) {
+        if matches!(end, SessionEnd::Expired | SessionEnd::Evicted | SessionEnd::Revoked) {
             let mut push = Push::redirect(self.url.to_string());
             push.session_end = true;
             self.pusher.send(session.key().clone(), push);
