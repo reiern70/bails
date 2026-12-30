@@ -2708,7 +2708,7 @@ export class Client {
 			this.#place(update);
 			return;
 		}
-		const next = parse(update.html, update.id, this.#document);
+		const next = parse(update.html, update.id, this.#document, target.parentElement);
 		if (next) {
 			this.#become(target, next, update.id, replaces(next, meta(this.#document, REPLACE_META) === '1'), since, submitted, sent);
 		}
@@ -2767,7 +2767,7 @@ export class Client {
 	#place(update: Update): void {
 		const place = update.place;
 		const into = typeof place?.into === 'string' ? this.#document.getElementById(place.into) : null;
-		const next = into && parse(update.html, update.id, this.#document);
+		const next = into && parse(update.html, update.id, this.#document, into);
 		if (!into || !next) {
 			return;
 		}

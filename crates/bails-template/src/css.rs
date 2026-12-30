@@ -1,4 +1,5 @@
-//! Joins the style sheets of a [`Bundle`](super::Bundle) into one (#182), so that each reads as it did on its own:
+//! The URLs of style sheets: [`rewrite`] has those of a sheet's own files written with their hashes (#1813), and [`join`]
+//! joins the sheets of a bundle into one (#182), so that each reads as it did on its own:
 //!
 //! - every relative URL of a `url()`, and the strings of an `image-set()` or a `src()`, is resolved against the sheet's
 //!   own folder, without its `.` and `..` segments, and written relative to the bundle's folder, since the bundle may
@@ -16,11 +17,16 @@
 //! rest as it is. A name of a function or of an at-rule spelled with an escape, as `\75 rl(…)` for `url(…)` or
 //! `@\69 mport`, is refused, so none hides from these rules.
 
-use crate::ajax::RESOURCES_PATH;
+/// The path the assets are served below.
+const RESOURCES_PATH: &str = "/_bails/";
 
 /// The style sheets `sheets`, each its name below `/_bails/` and its content, joined in their order, a line apart, for
 /// the bundle named `bundle` below `/_bails/`; or what is wrong with one of them.
-pub(super) fn join(bundle: &str, sheets: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
+///
+/// # Errors
+///
+/// When a sheet cannot be joined, as one with an `@import`.
+pub fn join(bundle: &str, sheets: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
     let bundle: Vec<&str> = folder_of(bundle)
         .split('/')
         .filter(|segment| !segment.is_empty())
@@ -31,9 +37,11 @@ pub(super) fn join(bundle: &str, sheets: &[(&str, &[u8])]) -> Result<Vec<u8>, St
         Sheet {
             bytes: text.as_bytes(),
             at: 0,
-            folder: folder_of(name),
-            bundle: &bundle,
-            first: index == 0,
+            how: How::Join {
+                folder: folder_of(name),
+                bundle: &bundle,
+                first: index == 0,
+            },
             out: &mut out,
         }
         .copy()
@@ -43,37 +51,98 @@ pub(super) fn join(bundle: &str, sheets: &[(&str, &[u8])]) -> Result<Vec<u8>, St
     Ok(out)
 }
 
-/// A style sheet being copied into a bundle.
+/// `sheet` with its relative URLs, those of an `@import` too, as `url` writes them, or as they are when it gives `None`:
+/// `url` is given the path, and the query and fragment after it are kept (#1813). A URL from the root, one with a scheme,
+/// as `data:`, a fragment alone and the name of an `@namespace` stay as they are, and so does all else.
+///
+/// # Errors
+///
+/// What `url` fails with, or what keeps the URLs from being read, as a string that does not end.
+pub fn rewrite(sheet: &str, url: &mut dyn FnMut(&str) -> Result<Option<String>, String>) -> Result<String, String> {
+    let mut out = Vec::with_capacity(sheet.len());
+    Sheet {
+        bytes: sheet.as_bytes(),
+        at: 0,
+        how: How::Rewrite(url),
+        out: &mut out,
+    }
+    .copy()?;
+    Ok(String::from_utf8(out).expect("cut at ASCII bytes"))
+}
+
+/// The path of `file`, relative to the folder of the sheet at `sheet`, without its `.` and `..` segments but those it
+/// starts with: `../img/a.svg` for `../../img/./a.svg` in `css/look.css`.
+pub fn beside(sheet: &str, file: &str) -> String {
+    let mut segments: Vec<&str> = folder_of(sheet).split('/').filter(|part| !part.is_empty()).collect();
+    for segment in file.split('/') {
+        match segment {
+            "." => {}
+            ".." if segments.last().is_some_and(|last| *last != "..") => {
+                segments.pop();
+            }
+            segment => segments.push(segment),
+        }
+    }
+    segments.join("/")
+}
+
+/// What becomes of a style sheet being copied.
+enum How<'a> {
+    /// It is joined into a bundle.
+    Join {
+        /// The sheet's folder below `/_bails/`, without its last `/`: `widgets`, or empty.
+        folder: &'a str,
+        /// The segments of the bundle's folder below `/_bails/`, which the URLs are written relative to.
+        bundle: &'a [&'a str],
+        /// Whether it is the bundle's first.
+        first: bool,
+    },
+    /// Its relative URLs are written as this says.
+    Rewrite(&'a mut dyn FnMut(&str) -> Result<Option<String>, String>),
+}
+
+/// A style sheet being copied.
 struct Sheet<'a> {
     bytes: &'a [u8],
     at: usize,
-    /// The sheet's folder below `/_bails/`, without its last `/`: `widgets`, or empty.
-    folder: &'a str,
-    /// The segments of the bundle's folder below `/_bails/`, which the URLs are written relative to.
-    bundle: &'a [&'a str],
-    /// Whether it is the bundle's first.
-    first: bool,
+    how: How<'a>,
     out: &'a mut Vec<u8>,
 }
 
 impl<'a> Sheet<'a> {
     fn copy(mut self) -> Result<(), String> {
-        self.skip_charset()?;
+        let joins = matches!(self.how, How::Join { .. });
+        if joins {
+            self.skip_charset()?;
+        } else if self.bytes.starts_with(BYTE_ORDER_MARK) {
+            self.out.extend_from_slice(BYTE_ORDER_MARK);
+            self.at = BYTE_ORDER_MARK.len();
+        }
         let mut blocks = 0usize;
+        // Right after an `@import`, whose string is a URL; and in an `@namespace`, whose name is none to fetch.
+        let (mut import, mut namespace) = (false, false);
         // For each open parenthesis, whether its function takes URLs as strings: `image-set()`, `src()`.
         let mut functions: Vec<bool> = Vec::new();
         while let Some(&byte) = self.bytes.get(self.at) {
+            let imports = import;
+            if !byte.is_ascii_whitespace() && !self.bytes[self.at..].starts_with(b"/*") {
+                import = false;
+            }
             match byte {
                 b'/' if self.bytes.get(self.at + 1) == Some(&b'*') => self.comment()?,
                 b'"' | b'\'' => {
                     let start = self.at;
                     let value = self.string()?;
-                    if functions.last() == Some(&true) {
-                        let quote = byte as char;
-                        let url = resolve(value, self.folder, self.bundle)?;
-                        self.out.extend_from_slice(format!("{quote}{url}{quote}").as_bytes());
-                    } else {
-                        self.out.extend_from_slice(&self.bytes[start..self.at]);
+                    let url = match imports || functions.last() == Some(&true) {
+                        true => self.written(value)?,
+                        false => None,
+                    };
+                    match url {
+                        Some(url) => {
+                            let quote = byte as char;
+                            self.out.extend_from_slice(format!("{quote}{url}{quote}").as_bytes());
+                        }
+                        None => self.out.extend_from_slice(&self.bytes[start..self.at]),
                     }
                 }
                 b'{' => {
@@ -81,7 +150,10 @@ impl<'a> Sheet<'a> {
                     self.push(byte);
                 }
                 b'}' => {
-                    blocks = blocks.checked_sub(1).ok_or("has a `}` that closes no block")?;
+                    blocks = match blocks.checked_sub(1) {
+                        None if joins => return Err("has a `}` that closes no block".into()),
+                        left => left.unwrap_or(0),
+                    };
                     self.push(byte);
                 }
                 b'(' => {
@@ -89,7 +161,9 @@ impl<'a> Sheet<'a> {
                     self.push(byte);
                 }
                 b')' => {
-                    functions.pop().ok_or("has a `)` that closes no parenthesis")?;
+                    if functions.pop().is_none() && joins {
+                        return Err("has a `)` that closes no parenthesis".into());
+                    }
                     self.push(byte);
                 }
                 b'@' => {
@@ -100,11 +174,13 @@ impl<'a> Sheet<'a> {
                         return Err(format!("has an escaped at-rule name, `@{}`", name.escape_debug()));
                     }
                     match name.to_ascii_lowercase().as_str() {
+                        "import" if !joins => import = true,
+                        "namespace" if !joins => namespace = true,
                         "import" => {
                             return Err("has an `@import`: make the sheet it imports a part of the bundle".into());
                         }
-                        "charset" => return Err("has an `@charset` past its start".into()),
-                        "namespace" if !self.first => {
+                        "charset" if joins => return Err("has an `@charset` past its start".into()),
+                        "namespace" if !matches!(self.how, How::Join { first: true, .. }) => {
                             return Err("has an `@namespace`, which only the bundle's first sheet may have".into());
                         }
                         _ => {}
@@ -129,15 +205,21 @@ impl<'a> Sheet<'a> {
                     let lower = name.to_ascii_lowercase();
                     if lower == "url" {
                         self.at += 1;
-                        self.url()?;
+                        self.url(start, !namespace)?;
                     } else {
                         self.out.extend_from_slice(&self.bytes[start..self.at]);
                         self.push(b'(');
                         functions.push(matches!(lower.as_str(), "image-set" | "-webkit-image-set" | "src"));
                     }
                 }
-                _ => self.push(byte),
+                _ => {
+                    namespace &= byte != b';';
+                    self.push(byte);
+                }
             }
+        }
+        if !joins {
+            return Ok(());
         }
         if blocks > 0 {
             return Err("ends inside a block".into());
@@ -156,8 +238,8 @@ impl<'a> Sheet<'a> {
 
     /// Skips a byte order mark and a leading `@charset "utf-8";`, refusing any other.
     fn skip_charset(&mut self) -> Result<(), String> {
-        if self.bytes.starts_with(b"\xEF\xBB\xBF") {
-            self.at = 3;
+        if self.bytes.starts_with(BYTE_ORDER_MARK) {
+            self.at = BYTE_ORDER_MARK.len();
         }
         let rest = &self.bytes[self.at..];
         let Some(rest) = rest.strip_prefix(b"@charset \"") else {
@@ -177,7 +259,21 @@ impl<'a> Sheet<'a> {
         Ok(())
     }
 
-    /// Copies a comment, unless it names a source map.
+    /// `url` as the copy writes it, or `None` when it stays as it is.
+    fn written(&mut self, url: &str) -> Result<Option<String>, String> {
+        match &mut self.how {
+            How::Join { folder, bundle, .. } => resolve(url, folder, bundle).map(Some),
+            How::Rewrite(write) => {
+                if url.is_empty() || url.starts_with(['/', '#', '?']) || has_scheme(url) {
+                    return Ok(None);
+                }
+                let (path, rest) = url.split_at(url.find(['?', '#']).unwrap_or(url.len()));
+                Ok(write(path)?.map(|path| format!("{path}{rest}")))
+            }
+        }
+    }
+
+    /// Copies a comment, unless it names a source map and the sheet is joined.
     fn comment(&mut self) -> Result<(), String> {
         let start = self.at;
         let end = self.bytes[start + 2..]
@@ -196,7 +292,7 @@ impl<'a> Sheet<'a> {
                 let rest = rest.trim_start();
                 rest.starts_with("sourceMappingURL=") || rest.starts_with("sourceURL=")
             });
-        if !named {
+        if !named || matches!(self.how, How::Rewrite(_)) {
             self.out.extend_from_slice(&self.bytes[start..self.at]);
         }
         Ok(())
@@ -247,8 +343,9 @@ impl<'a> Sheet<'a> {
         (name, escaped)
     }
 
-    /// Writes the `url()` whose `(` was just passed, its URL resolved.
-    fn url(&mut self) -> Result<(), String> {
+    /// Writes the `url()` that starts at `start`, whose `(` was just passed, its URL as the copy writes it when it is
+    /// one to `fetch`.
+    fn url(&mut self, start: usize, fetch: bool) -> Result<(), String> {
         self.skip_space();
         let (url, quote) = match self.bytes.get(self.at) {
             Some(&quote @ (b'"' | b'\'')) => (self.string()?.to_owned(), Some(quote as char)),
@@ -270,12 +367,18 @@ impl<'a> Sheet<'a> {
             return Err(format!("has a `url({}` that does not end", url.escape_debug()));
         }
         self.at += 1;
-        let url = resolve(&url, self.folder, self.bundle)?;
-        let written = match quote {
-            Some(quote) => format!("url({quote}{url}{quote})"),
-            None => format!("url({url})"),
+        let url = match fetch {
+            true => self.written(&url)?,
+            false => None,
         };
-        self.out.extend_from_slice(written.as_bytes());
+        match (url, quote) {
+            (Some(url), Some(quote)) => {
+                self.out
+                    .extend_from_slice(format!("url({quote}{url}{quote})").as_bytes());
+            }
+            (Some(url), None) => self.out.extend_from_slice(format!("url({url})").as_bytes()),
+            (None, _) => self.out.extend_from_slice(&self.bytes[start..self.at]),
+        }
         Ok(())
     }
 
@@ -401,9 +504,58 @@ fn is_dot_dot(segment: &str) -> bool {
         .any(|dots| segment.eq_ignore_ascii_case(dots))
 }
 
+/// The byte order mark of UTF-8.
+const BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `text` with each relative URL in `<>`.
+    fn marked(text: &str) -> String {
+        rewrite(text, &mut |path| Ok(Some(format!("<{path}>")))).unwrap()
+    }
+
+    #[test]
+    fn the_relative_urls_of_a_sheet_are_rewritten_and_nothing_else() {
+        for (text, written) in [
+            ("a { b: url(x.png) }", "a { b: url(<x.png>) }"),
+            ("a { b: url( 'i/x.svg?v=1#f' ) }", "a { b: url('<i/x.svg>?v=1#f') }"),
+            (
+                "a { b: image-set(\"x.png\" type(\"image/png\") 1x) }",
+                "a { b: image-set(\"<x.png>\" type(\"image/png\") 1x) }",
+            ),
+            (
+                "@import \"a.css\" screen; @import /* b */ url(b.css) layer(x);",
+                "@import \"<a.css>\" screen; @import /* b */ url(<b.css>) layer(x);",
+            ),
+        ] {
+            assert_eq!(marked(text), written);
+        }
+        for same in [
+            "\u{feff}@charset \"utf-8\"; @namespace svg url(svg); /*# sourceMappingURL=a.css.map */",
+            "@import url( /a.css ); @import 'https://example.com/a.css' supports(content: 'x');",
+            "a { b: url( data:image/svg+xml,%3Csvg/%3E ), url(#mask), url(//cdn.example/x.png), url(\"\"); content: 'x.png' }",
+            // What a browser forgives.
+            "a { b: calc(1px } } ) c {",
+        ] {
+            assert_eq!(marked(same), same);
+        }
+        assert_eq!(
+            marked("@namespace a url(x); b { c: url(y) }"),
+            "@namespace a url(x); b { c: url(<y>) }"
+        );
+        assert_eq!(rewrite("a { b: url(x) }", &mut |_| Err("no".into())), Err("no".into()));
+    }
+
+    #[test]
+    fn a_file_is_found_beside_its_sheet() {
+        assert_eq!(beside("look.css", "./a.svg"), "a.svg");
+        assert_eq!(beside("css/look.css", "../img/./a.svg"), "img/a.svg");
+        assert_eq!(beside("css/look.css", "../../img/a.svg"), "../img/a.svg");
+        assert_eq!(beside("look.css", "../../a.svg"), "../../a.svg");
+        assert_eq!(beside("../look.css", "../a.svg"), "../../a.svg");
+    }
 
     fn joined(sheets: &[(&str, &str)]) -> Result<String, String> {
         let sheets: Vec<(&str, &[u8])> = sheets.iter().map(|(name, text)| (*name, text.as_bytes())).collect();

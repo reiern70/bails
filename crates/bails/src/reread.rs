@@ -446,7 +446,7 @@ fn build(
         contents[0].clone(),
         settings,
     )?;
-    let chain = layouts::chain_with(
+    let mut chain = layouts::chain_with(
         first,
         |file, layout, next| {
             let found = file
@@ -485,6 +485,20 @@ fn build(
         return Err(format!(
             "{label} extends other layouts than when the application was built; rebuild the application to use it"
         ));
+    }
+    for read in &mut chain {
+        read.template
+            .visit_paths(&mut |attribute| match &attribute.asset {
+                Some(asset) if crate::asset::of_template(&asset.file).is_none() => Err(attribute.path.clone()),
+                _ => Ok(()),
+            })
+            .map_err(|path| {
+                format!(
+                    "{} names the file `{path}`, which it did not when the application was built; rebuild the \
+                     application to use it",
+                    read.label
+                )
+            })?;
     }
     let border = chain[0].template.border;
     if source
@@ -783,9 +797,15 @@ fn element_of(written: &bails_template::template::SlotElement) -> Element {
     }
 }
 
-/// The `PathAttribute` of a `bails:href` (#331).
+/// The `PathAttribute` of a `bails:href` (#331), or of a `bails:asset` (#1814).
 fn path_attribute(attribute: &bails_template::template::PathAttribute) -> PathAttribute {
-    PathAttribute::new(attribute.name, leak_str(&attribute.path))
+    match &attribute.asset {
+        Some(asset) => PathAttribute::asset(
+            attribute.name,
+            crate::asset::of_template(&asset.file).expect("found when the template was read"),
+        ),
+        None => PathAttribute::new(attribute.name, leak_str(&attribute.path)),
+    }
 }
 
 /// The `PageAttribute` of a `bails:page` (#159).

@@ -1,0 +1,5 @@
+error: the style sheet `sheets/missing.css` names `img/nowhere.png`: cannot find the file; looked for $DIR/tests/ui/sheets/img/nowhere.png
+ --> tests/ui/asset_sheet_missing_file.rs:1:51
+  |
+1 | static STYLE: bails::asset::Asset = bails::asset!("sheets/missing.css");
+  |                                                   ^^^^^^^^^^^^^^^^^^^^

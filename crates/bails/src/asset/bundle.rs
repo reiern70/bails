@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use super::{Asset, Assets, Minified, css, integrity_of};
+use bails_template::css;
+
+use super::{Asset, Assets, Minified, integrity_of};
 use crate::head::{HeadItem, HeadKind, LinkRel};
 
 /// Several [assets](Asset) served as one file: a head item that asks for any of them, its parts, gets the bundle,

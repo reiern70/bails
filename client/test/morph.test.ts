@@ -49,6 +49,26 @@ describe('parse', () => {
 		expect(parse('<bodyguard id="b"></bodyguard>', 'b', document)?.localName).toBe('bodyguard');
 	});
 
+	const SVG = 'http://www.w3.org/2000/svg';
+	const MATH = 'http://www.w3.org/1998/Math/MathML';
+	const HTML = 'http://www.w3.org/1999/xhtml';
+
+	test('reads an element inside an <svg> or a <math> as one of theirs (#1812)', () => {
+		document.body.innerHTML =
+			'<svg><g id="g"><circle id="c"/><path/></g><foreignObject id="f"><p id="p"></p></foreignObject></svg><math><mrow id="m"><mi id="i">x</mi></mrow></math>';
+		const inside = (html: string, id: string) => parse(html, id, document, document.getElementById(id)!.parentElement)!;
+		const spaces = (element: Element) => [element, ...element.querySelectorAll('*')].map((each) => `${each.localName} ${each.namespaceURI}`);
+
+		expect(spaces(inside('<circle id="c" r="2"/>', 'c'))).toEqual([`circle ${SVG}`]);
+		const group = inside('<g id="g"><circle/><path/></g>', 'g');
+		expect(spaces(group)).toEqual([`g ${SVG}`, `circle ${SVG}`, `path ${SVG}`]);
+		expect(group.children.length).toBe(2);
+		expect(spaces(inside('<foreignobject id="f"><p>a</p></foreignobject>', 'f'))).toEqual([`foreignObject ${SVG}`, `p ${HTML}`]);
+		expect(spaces(inside('<p id="p"><b>a</b></p>', 'p'))).toEqual([`p ${HTML}`, `b ${HTML}`]);
+		expect(spaces(inside('<mrow id="m"><mi>y</mi></mrow>', 'm'))).toEqual([`mrow ${MATH}`, `mi ${MATH}`]);
+		expect(spaces(inside('<template id="c"></template>', 'c'))).toEqual([`template ${SVG}`]);
+	});
+
 	test('runs no script', () => {
 		const script = parse('<div id="d"><script>window.ran = true</script></div>', 'd', document)!;
 		document.body.append(script);
